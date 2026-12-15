@@ -8,40 +8,52 @@ mô tả.
 
 ## 1. Deployment diagram (data flow)
 
-![Data flow diagram](images/flow.png)
+![Data flow diagram](images/architecture.png)
+
+> Bản vector: [architecture.svg](images/architecture.svg) · bản chỉnh sửa được (kéo thả vào
+> excalidraw.com): [architecture.excalidraw](images/architecture.excalidraw).
+> Khung Docker gồm **main stack** (`docker-compose.yml`) và **DataHub stack** (compose riêng,
+> `docker compose -p datahub`, dựng bằng `governance/datahub/start_datahub.sh`).
 
 <details>
 <summary>Bản text (Mermaid)</summary>
 
 ```mermaid
 flowchart LR
-    GEN["Data Generator<br/>(Python)"]
-    subgraph STORAGE["Storage"]
-        MINIO[("MinIO<br/>landing + Bronze/Silver Delta")]
-        PG[("PostgreSQL<br/>source + Gold DWH")]
-    end
+    GEN["Data Generator<br/>(Python, uv run)"]
     KAFKA{{"Kafka<br/>toeic.events"}}
-    subgraph BATCH["Batch processing"]
-        SPARK["Spark cluster<br/>master + worker"]
+    subgraph DOCKER["Docker"]
+        subgraph MAIN["main stack (docker-compose.yml)"]
+            FLINK["Flink cluster<br/>jobmanager + taskmanager"]
+            subgraph MINIO["MinIO"]
+                LANDING[("landing<br/>raw Parquet")]
+                BRONZE[("bronze<br/>raw_* (Delta) + stream_events (JSON)")]
+                SILVER[("silver<br/>stg_* (Delta)")]
+            end
+            subgraph PG["PostgreSQL"]
+                SRC[("src_users, src_questions")]
+                GOLD[("Gold: dim / fact / obt")]
+                FEAT[("feat_user_90d")]
+            end
+            SPARK["Spark cluster<br/>master + worker"]
+            AIRFLOW["Airflow<br/>DP1 / DP2 / DP3"]
+        end
+        DATAHUB["DataHub<br/>(stack riêng)"]
     end
-    subgraph STREAM["Stream processing"]
-        FLINK["Flink cluster<br/>jobmanager + taskmanager"]
-    end
-    AIRFLOW["Airflow<br/>orchestrator (DP1/DP2/DP3)"]
-    DATAHUB["DataHub<br/>governance (stack riêng)"]
 
-    GEN -- "1: offline Parquet" --> MINIO
-    GEN -- "2: seed source tables" --> PG
-    GEN -- "3: streaming events JSON" --> KAFKA
-    KAFKA -- "4: consume events" --> FLINK
-    FLINK -- "5: cleaned stream -> Bronze" --> MINIO
-    MINIO -- "6: landing raw" --> SPARK
-    PG -- "7: source pull" --> SPARK
-    SPARK -- "8: Bronze -> Silver -> Gold" --> MINIO
-    SPARK -- "9: Gold + feature tables" --> PG
-    AIRFLOW -- "10: trigger DP1/DP2/DP3 (docker exec)" --> SPARK
-    PG -- "11: table metadata (ingest)" --> DATAHUB
-    MINIO -- "12: dataset lineage" --> DATAHUB
+    GEN -- "1: offline Parquet" --> LANDING
+    GEN -- "2: seed source tables" --> SRC
+    GEN -- "3: events JSON" --> KAFKA
+    KAFKA -- "4: consume" --> FLINK
+    FLINK -- "5: raw stream (JSON)" --> BRONZE
+    LANDING -- "6: DP1 ingest (Spark)" --> BRONZE
+    BRONZE -- "7: DP2 silver_transform (Spark)" --> SILVER
+    SILVER -- "8: DP2 gold_dim / gold_fact (Spark, JDBC)" --> GOLD
+    SILVER -- "9: DP3 feature_offline (Spark, JDBC)" --> FEAT
+    AIRFLOW -- "10: spark-submit (docker exec)" --> SPARK
+    AIRFLOW -- "11: validate_gold / validate_features" --> PG
+    PG -- "12: schema metadata (postgres recipe)" --> DATAHUB
+    MINIO -- "13: lineage.yml (file-based lineage)" --> DATAHUB
 ```
 
 </details>
@@ -50,17 +62,19 @@ flowchart LR
 
 | # | Luồng | Ý nghĩa |
 |---|-------|---------|
-| 1 | Generator → MinIO | Parquet offline (7 bảng) vào bucket `landing` |
-| 2 | Generator → Postgres | seed `src_users`, `src_questions` (mô phỏng DB department khác) |
-| 3 | Generator → Kafka | event streaming JSON (burst/late/duplicate) |
+| 1 | Generator → MinIO | Parquet offline (7 bảng) vào bucket `landing` (`upload_to_landing.py`) |
+| 2 | Generator → Postgres | seed `src_users`, `src_questions` (mô phỏng DB department khác). Hiện **chưa có job nào đọc** 2 bảng này — DP1 chỉ ingest từ `landing` |
+| 3 | Generator → Kafka | event streaming JSON (burst/late/duplicate) vào `toeic.events` |
 | 4 | Kafka → Flink | Flink consume `toeic.events` |
-| 5 | Flink → MinIO | stream đã xử lý (windowing/watermark/dedup) → Bronze `stream_events` |
-| 6 | MinIO → Spark | Spark đọc landing raw (DP1) |
-| 7 | Postgres → Spark | Spark pull source DB (ingest đa nguồn) |
-| 8 | Spark → MinIO | Bronze → Silver → Gold (Delta) (DP1, DP2) |
-| 9 | Spark → Postgres | Gold (dim/fact/obt) + feature (DP2, DP3) |
-| 10 | Airflow → Spark | orchestrate 3 pipeline (ingest + validate) qua docker exec |
-| 11–12 | Postgres/MinIO → DataHub | ingest metadata + lineage (governance) |
+| 5 | Flink → MinIO | `flink_to_bronze.py` ghi RAW (giữ nguyên lỗi, kể cả duplicate) → `s3a://bronze/stream_events/` (JSON, partition theo ngày). Windowing/watermark nằm ở `flink_stream.py` (sink `print`, demo) |
+| 6 | landing → Bronze | DP1 `ingest_bronze.py`: 7 bảng → `raw_*` (Delta) |
+| 7 | Bronze → Silver | DP2 `silver_transform.py`: `raw_*` → `stg_*` (Delta) |
+| 8 | Silver → Gold (Postgres) | DP2 `gold_dim.py` → `gold_fact.py`: dim/fact/obt ghi qua JDBC (`gold_fact` đọc lại `dim_*` từ Postgres để lấy surrogate key) |
+| 9 | Silver → Feature (Postgres) | DP3 `feature_offline.py`: `feat_user_90d` (point-in-time) từ `stg_*` |
+| 10 | Airflow → Spark | `spark-submit` qua `docker exec` vào spark-master (DP1/DP2/DP3) |
+| 11 | Airflow → Postgres | `validate_gold.py`, `validate_features.py` chạy ngay trong Airflow (`validate_bronze.py` chạy bằng Spark) |
+| 12 | Postgres → DataHub | ingest schema metadata bằng `postgres_gold_recipe.yml` |
+| 13 | lineage → DataHub | lineage landing → Bronze → Silver → Gold/Feature khai báo trong `lineage.yml` (recipe `datahub-lineage-file`); assertion gửi bằng `emit_assertion.py` |
 
 ---
 

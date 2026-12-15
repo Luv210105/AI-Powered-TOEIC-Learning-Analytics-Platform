@@ -67,7 +67,7 @@ department/hệ thống khác**:
 
 - **MinIO** (object storage, bucket `landing`): các bảng Parquet offline (nguồn cho **DP1 → Bronze**).
 - **PostgreSQL** (`src_users`, `src_questions`): seed thẳng vào DB nguồn (mô phỏng OLTP department khác,
-  nguồn pull đa nguồn cho Spark).
+  dự kiến làm nguồn pull đa nguồn cho Spark — hiện **chưa có job nào đọc**, DP1 chỉ ingest từ `landing`).
 
 ![MinIO landing files](images/phase3/minio-landing-files.png)
 
