@@ -13,7 +13,7 @@ Tất cả ✅ = có code/doc/ảnh minh chứng.
 | 6 | Flink jobs (burst/late/other + window) | ~10 | [`flink_stream.py`](../processing/flink/flink_stream.py) | [flink_streaming.md](flink_streaming.md) — windowing code + Flink UI | ✅ |
 | 7 | Storage optimization (lakehouse + DWH) | 4 | `opt_storage_lakehouse.py`, `warehouse_index.py` | [storage_optimization.md](storage_optimization.md) — file 356→178, Seq→Index scan | ✅ |
 | 8 | Orchestration Airflow (DP1/DP2/DP3, ingest+validate) | 12 | [`dags/`](../pipelines/airflow/dags/) | [orchestration.md](orchestration.md) — 3 DAG xanh + connections/variables | ✅ |
-| 9 | Governance DataHub (lineage + data contract) | 12 | [`governance/datahub/`](../governance/datahub/) | [governance.md](governance.md) — 8 dataset + lineage + assertion PASS | ✅ |
+| 9 | Governance DataHub (lineage + data contract) | 12 | [`governance/datahub/`](../governance/datahub/) | [governance.md](governance.md) — 3 pipeline nối với bảng (DataFlow/DataJob), 9 data contract ACTIVE, validate DP1/DP2/DP3 chạy từ contract và gửi kết quả thật (35/35 PASS) | ✅ |
 | 10 | Documentation (SCD2, feat_, ERD, naming, 3 zone) | 8 | [schema_design.md](schema_design.md) | ERD (FK) + SCD2 + feat_ 2 timestamp + Bronze/Silver/Gold | ✅ |
 | 11 | Novel ideas ×2 | 10 | [novel_ideas.md](novel_ideas.md) | uv/multistage (image −70%) + DataHub bypass | ✅ |
 | | **Tổng** | **100** | | | |

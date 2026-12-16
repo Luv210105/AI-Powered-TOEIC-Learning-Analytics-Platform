@@ -13,9 +13,9 @@ theo lịch `@daily`, có retry + backoff.
 
 | DAG | Stage ingest | Stage validate |
 |-----|--------------|----------------|
-| **dp1_ingest_bronze** | `ingest_bronze` (landing → Bronze Delta) | `validate_bronze` (12/12 check) |
-| **dp2_silver_gold** | TaskGroup `ingest`: `silver_transform → gold_dim → gold_fact` | `validate_gold` (referential + SCD2) |
-| **dp3_feature_offline** | `feature_offline` (feat_user_90d point-in-time) | `validate_features` (2 timestamp + range) |
+| **dp1_ingest_bronze** | `ingest_bronze` (landing → Bronze Delta) | `validate_bronze` (data contract DP1, 12 check) |
+| **dp2_silver_gold** | TaskGroup `ingest`: `silver_transform → gold_dim → gold_fact` | `validate_gold` (data contract DP2, 16 check) |
+| **dp3_feature_offline** | `feature_offline` (feat_user_90d point-in-time) | `validate_features` (data contract DP3, 7 check) |
 
 `default_args`: `retries=1`, `retry_delay=1 phút`, `retry_exponential_backoff=True` (backoff khi lỗi).
 

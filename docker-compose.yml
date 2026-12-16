@@ -78,6 +78,8 @@ services:
   spark-master:
     image: apache/spark:3.5.3
     container_name: toeic-spark-master
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # validate_bronze gửi kết quả contract tới DataHub GMS
     command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
     environment:
       - SPARK_NO_DAEMONIZE=true
@@ -191,6 +193,8 @@ services:
     image: toeic-airflow:2.10
     container_name: toeic-airflow
     command: standalone
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # tới DataHub GMS chạy ở stack riêng
     group_add:
       - "973"          # GID group docker -> Airflow truy cập /var/run/docker.sock
     ports:
@@ -201,6 +205,9 @@ services:
       AIRFLOW_CONN_POSTGRES_GOLD: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
       AIRFLOW_VAR_SPARK_MASTER: "spark://spark-master:7077"
       AIRFLOW_VAR_MINIO_ENDPOINT: "http://minio:9000"
+      AIRFLOW_VAR_DATAHUB_GMS: "http://host.docker.internal:8085"
+      # validate scripts gửi kết quả data contract lên DataHub (stack riêng, qua cổng 8085 của host)
+      DATAHUB_GMS: "http://host.docker.internal:8085"
       # cho validate scripts (chạy trong Airflow) nối Postgres nội bộ
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
@@ -213,6 +220,7 @@ services:
       - ./pipelines/airflow/dags:/opt/airflow/dags
       - ./processing:/opt/airflow/repo/processing
       - ./generator:/opt/airflow/repo/generator
+      - ./governance:/opt/airflow/repo/governance:ro   # data contract (governance/contracts)
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
 

@@ -51,9 +51,9 @@ flowchart LR
     SILVER -- "8: DP2 gold_dim / gold_fact (Spark, JDBC)" --> GOLD
     SILVER -- "9: DP3 feature_offline (Spark, JDBC)" --> FEAT
     AIRFLOW -- "10: spark-submit (docker exec)" --> SPARK
-    AIRFLOW -- "11: validate_gold / validate_features" --> PG
+    AIRFLOW -- "11: validate (data contract)" --> PG
     PG -- "12: schema metadata (postgres recipe)" --> DATAHUB
-    MINIO -- "13: lineage.yml (file-based lineage)" --> DATAHUB
+    AIRFLOW -- "13: kết quả contract + pipeline lineage" --> DATAHUB
 ```
 
 </details>
@@ -72,9 +72,9 @@ flowchart LR
 | 8 | Silver → Gold (Postgres) | DP2 `gold_dim.py` → `gold_fact.py`: dim/fact/obt ghi qua JDBC (`gold_fact` đọc lại `dim_*` từ Postgres để lấy surrogate key) |
 | 9 | Silver → Feature (Postgres) | DP3 `feature_offline.py`: `feat_user_90d` (point-in-time) từ `stg_*` |
 | 10 | Airflow → Spark | `spark-submit` qua `docker exec` vào spark-master (DP1/DP2/DP3) |
-| 11 | Airflow → Postgres | `validate_gold.py`, `validate_features.py` chạy ngay trong Airflow (`validate_bronze.py` chạy bằng Spark) |
+| 11 | Airflow → Postgres | `validate_gold.py`, `validate_features.py` chạy data contract ngay trong Airflow (`validate_bronze.py` chạy bằng Spark SQL) |
 | 12 | Postgres → DataHub | ingest schema metadata bằng `postgres_gold_recipe.yml` |
-| 13 | lineage → DataHub | lineage landing → Bronze → Silver → Gold/Feature khai báo trong `lineage.yml` (recipe `datahub-lineage-file`); assertion gửi bằng `emit_assertion.py` |
+| 13 | pipeline → DataHub | pipeline DP1/DP2/DP3 + lineage bảng → task → bảng (`pipelines.yml`, `emit_pipelines.py`); data contract (`governance/contracts/`); bước validate gửi kết quả contract mỗi lần chạy |
 
 ---
 

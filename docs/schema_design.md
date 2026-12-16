@@ -219,7 +219,9 @@ exit code ≠ 0 nếu FAIL để Airflow bắt lỗi):
 | Pipeline | Job validate | Kết quả |
 |----------|--------------|---------|
 | **DP1** (Bronze) | [`processing/spark/validate_bronze.py`](../processing/spark/validate_bronze.py) | 12/12 PASS ([ảnh](images/phase5/validate-bronze.png)) |
-| **DP2** (Gold) | [`processing/validate_gold.py`](../processing/validate_gold.py) | 11/11 PASS (referential + SCD2 integrity) |
+| **DP2** (Gold) | [`processing/validate_gold.py`](../processing/validate_gold.py) | 16/16 PASS (schema + referential + SCD2 integrity) |
+
+> Các check giờ khai báo trong data contract [`governance/contracts/`](../governance/contracts/) và bước validate chạy từ đó — xem [governance.md](governance.md).
 
 ![Validate Gold](images/phase6/validate-gold.png)
 *DP2 validate stage: 11/11 check PASS — row count, referential (fact→dim), SCD2 integrity, null/range, uniqueness.*

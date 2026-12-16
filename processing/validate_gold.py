@@ -1,79 +1,65 @@
 """
-validate_gold.py — Phase 6.5 (DP2 validate stage): kiểm tra chất lượng Gold (PostgreSQL).
+validate_gold.py — DP2 validate stage: chạy data contract của Gold (governance/contracts/dp2_*.yml).
 
-Chạy data quality check trên Gold (row count / referential / SCD2 / null-range / uniqueness),
-in PASS/FAIL, thoát exit code != 0 nếu có FAIL -> để Airflow (Phase 9) bắt lỗi.
+Contract của từng bảng Gold trên PostgreSQL (dim_user, dim_question, fact_question_attempt,
+fact_mock_test_result, obt_student_learning_performance) gồm:
+  - schema     : có đủ cột bắt buộc
+  - custom_sql : row count, referential integrity fact -> dim, SCD2 (1 bản ghi current / user),
+                 NULL ở khóa, range điểm [0, 990]
+  - unique     : surrogate key không trùng
+In PASS/FAIL, gửi kết quả lên DataHub (kết quả của data contract), thoát exit code != 0 nếu có FAIL
+-> Airflow bắt lỗi.
 
-Chạy: uv run python processing/validate_gold.py
+Chạy ở host: uv run python processing/validate_gold.py
+(trong Airflow: POSTGRES_HOST=postgres, DATAHUB_GMS=http://host.docker.internal:8085)
 """
 
 import os
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "spark"))
+from contract_runner import load_contracts, run_contracts  # noqa: E402
+
 load_dotenv()
 
-_results = []
 
-
-def check(name: str, passed: bool, detail: str = "") -> None:
-    """Ghi lại + in kết quả 1 check."""
-    _results.append(passed)
-    print(f"  [{'PASS' if passed else 'FAIL'}] {name}  {detail}")
-
-
-def main() -> None:
-    """Chạy toàn bộ data quality check trên Gold."""
-    host = os.getenv("POSTGRES_HOST", "localhost")   # 'postgres' khi chạy trong Airflow
-    port = os.getenv("POSTGRES_PORT", "5433")        # '5432' khi chạy nội bộ compose
-    eng = create_engine(
+def pg_engine():
+    """Engine PostgreSQL Gold (localhost:5433 ở host, postgres:5432 trong Airflow)."""
+    host = os.getenv("POSTGRES_HOST", "localhost")
+    port = os.getenv("POSTGRES_PORT", "5433")
+    return create_engine(
         f"postgresql+psycopg2://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
         f"@{host}:{port}/{os.environ['POSTGRES_DB']}"
     )
-    with eng.connect() as c:
-        def scalar(q: str):
-            return c.execute(text(q)).scalar()
 
-        print("=== 1. Row count ===")
-        n_fqa = scalar("select count(*) from fact_question_attempt")
-        check("dim_user không rỗng", scalar("select count(*) from dim_user") > 0)
-        check("dim_question = 8000", scalar("select count(*) from dim_question") == 8000)
-        check("fact_question_attempt không rỗng", n_fqa > 0, f"({n_fqa:,} dòng)")
-        check("obt = 5000", scalar("select count(*) from obt_student_learning_performance") == 5000)
 
-        print("=== 2. Referential integrity (fact -> dim) ===")
-        check("fact_question_attempt.user_sk không mồ côi",
-              scalar("select count(*) from fact_question_attempt f "
-                     "left join dim_user u on f.user_sk=u.user_sk where u.user_sk is null") == 0)
-        check("fact_question_attempt.question_sk không mồ côi",
-              scalar("select count(*) from fact_question_attempt f "
-                     "left join dim_question q on f.question_sk=q.question_sk where q.question_sk is null") == 0)
-        check("fact_mock_test_result.user_sk không mồ côi",
-              scalar("select count(*) from fact_mock_test_result f "
-                     "left join dim_user u on f.user_sk=u.user_sk where u.user_sk is null") == 0)
+def run_postgres_contracts(prefix: str) -> int:
+    """Chạy các contract `<prefix>_*.yml` trên PostgreSQL, trả về số check FAIL."""
+    with pg_engine().connect() as conn:
+        def scalar(sql: str):
+            """Chạy 1 câu SQL trả về 1 giá trị."""
+            return conn.execute(text(sql)).scalar()
 
-        print("=== 3. SCD2 integrity ===")
-        check("dim_user: mỗi user_id tối đa 1 is_current=true",
-              scalar("select count(*) from (select user_id from dim_user where is_current "
-                     "group by user_id having count(*) > 1) t") == 0)
+        def columns(table: str):
+            """Danh sách cột của bảng trong schema public."""
+            rows = conn.execute(text(
+                "select column_name from information_schema.columns "
+                "where table_schema = 'public' and table_name = :t"), {"t": table})
+            return [r[0] for r in rows]
 
-        print("=== 4. Null & Range ===")
-        check("dim_user.user_sk không NULL",
-              scalar("select count(*) from dim_user where user_sk is null") == 0)
-        check("fact_mock_test_result.total_score trong [0, 990]",
-              scalar("select count(*) from fact_mock_test_result where total_score < 0 or total_score > 990") == 0)
+        return run_contracts(load_contracts(prefix), scalar, columns,
+                             os.getenv("DATAHUB_GMS", "http://localhost:8085"))
 
-        print("=== 5. Uniqueness ===")
-        check("dim_user.user_sk duy nhất",
-              scalar("select count(*) from dim_user") == scalar("select count(distinct user_sk) from dim_user"))
 
-    n_fail = sum(1 for p in _results if not p)
-    print(f"\n>>> TỔNG: {len(_results) - n_fail}/{len(_results)} PASS, {n_fail} FAIL")
-    if n_fail > 0:
+def main() -> None:
+    """Chạy data contract DP2 trên Gold."""
+    if run_postgres_contracts("dp2") > 0:
         sys.exit(1)
-    print(">>> VALIDATE GOLD OK: tất cả check PASS.")
+    print(">>> VALIDATE GOLD OK: data contract DP2 PASS.")
 
 
 if __name__ == "__main__":

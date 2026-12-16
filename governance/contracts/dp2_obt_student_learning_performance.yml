@@ -1,0 +1,19 @@
+# DP2 — Gold OBT student_learning_performance (PostgreSQL). Check chạy bởi validate_gold.py.
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:postgres,toeic.public.obt_student_learning_performance,PROD)
+schema:
+  type: json-schema
+  description: 1 dòng / học viên
+  json-schema:
+    type: object
+    properties:
+      user_id: {type: integer}
+      avg_total_score: {type: number}
+      avg_accuracy: {type: number}
+    required: [user_id, avg_total_score, avg_accuracy]
+data_quality:
+  - type: custom_sql
+    id: row_count_5000
+    description: Đúng 5.000 dòng (1 dòng / học viên)
+    sql: SELECT COUNT(*) FROM obt_student_learning_performance
+    operator: {type: equal_to, value: 5000}

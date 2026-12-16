@@ -1,0 +1,36 @@
+# DP2 — Gold fact_question_attempt (PostgreSQL). Check chạy bởi validate_gold.py.
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:postgres,toeic.public.fact_question_attempt,PROD)
+schema:
+  type: json-schema
+  description: Có khóa + FK tới dim
+  json-schema:
+    type: object
+    properties:
+      answer_id: {type: integer}
+      attempt_id: {type: integer}
+      user_sk: {type: integer}
+      question_sk: {type: integer}
+      date_sk: {type: integer}
+      is_correct: {type: boolean}
+    required: [answer_id, attempt_id, user_sk, question_sk, date_sk, is_correct]
+data_quality:
+  - type: custom_sql
+    id: not_empty
+    description: Bảng không rỗng
+    sql: SELECT COUNT(*) FROM fact_question_attempt
+    operator: {type: greater_than_or_equal_to, value: 1}
+  - type: custom_sql
+    id: user_sk_fk_dim_user
+    description: Mọi user_sk đều có trong dim_user (không mồ côi)
+    sql: >-
+      SELECT COUNT(*) FROM fact_question_attempt f
+      LEFT JOIN dim_user u ON f.user_sk = u.user_sk WHERE u.user_sk IS NULL
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: question_sk_fk_dim_question
+    description: Mọi question_sk đều có trong dim_question (không mồ côi)
+    sql: >-
+      SELECT COUNT(*) FROM fact_question_attempt f
+      LEFT JOIN dim_question q ON f.question_sk = q.question_sk WHERE q.question_sk IS NULL
+    operator: {type: less_than, value: 1}

@@ -83,7 +83,9 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 │   ├── validate_gold.py          # validate DP2
 │   └── validate_features.py      # validate DP3
 ├── pipelines/airflow/dags/       # 3 DAG (dp1/dp2/dp3) + common.py (helper)
-├── governance/datahub/           # DataHub: recipes ingest, lineage.yml, emit_assertion.py, start script
+├── governance/
+│   ├── contracts/                # data contract DP1/DP2/DP3 (định dạng DataHub)
+│   └── datahub/                  # start script, recipe Postgres, pipelines.yml (pipeline ↔ bảng), publish script
 ├── docs/                         # Tài liệu + ảnh bằng chứng (docs/images/phaseN/)
 └── pyproject.toml / uv.lock      # môi trường Python (uv)
 ```
@@ -145,6 +147,7 @@ bash processing/spark/submit.sh ingest_bronze.py     # DP1
 
 # 5. Governance (DataHub — stack riêng)
 bash governance/datahub/start_datahub.sh             # UI localhost:9002
+bash governance/datahub/publish_governance.sh        # schema + pipeline lineage + data contract
 ```
 
 > UI: MinIO `:9001` · Spark `:8080` · Flink `:8082` · Airflow `:8083` · DataHub `:9002`.

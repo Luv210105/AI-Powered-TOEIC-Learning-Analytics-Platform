@@ -1,74 +1,70 @@
 """
-validate_bronze.py — Phase 5.5 (DP1 validate stage): kiểm tra chất lượng Bronze.
+validate_bronze.py — DP1 validate stage: chạy data contract của Bronze (governance/contracts/dp1_*.yml).
 
-Chạy các data quality check (schema / row count / null / uniqueness) trên bảng Bronze, in
-PASS/FAIL từng check. Thoát với exit code != 0 nếu có FAIL -> để Airflow (Phase 9) bắt lỗi.
+Mỗi contract trỏ tới 1 bảng Bronze trên MinIO (vd s3 `bronze/raw_users`). Job đăng ký từng bảng Delta
+thành view cùng tên (`raw_users`) rồi chạy các check trong contract bằng Spark SQL:
+  - schema      : có đủ cột bắt buộc (gồm metadata ingest ingest_ts/source/batch_id)
+  - custom_sql  : row count, NULL ở khóa, ...  (SQL trả 1 con số, so với operator)
+  - unique      : khóa kỹ thuật không trùng
+Kết quả (PASS/FAIL + giá trị thực tế) được gửi lên DataHub làm kết quả của data contract; schema
+thực tế của từng bảng Bronze cũng được gửi lên (DataHub không tự crawl Delta trên MinIO ở đây).
+Thoát với exit code != 0 nếu có FAIL -> Airflow đánh dấu task lỗi.
 
-LƯU Ý: Bronze là RAW nên KHÔNG kiểm tra uniqueness business key (attempt_id, question_id) —
-2% duplicate là cố ý, sẽ dedup ở Silver. Chỉ kiểm answer_id (khóa kỹ thuật) là duy nhất.
+LƯU Ý: Bronze là RAW nên KHÔNG kiểm trùng business key (attempt_id, question_id) — 2% duplicate là
+cố ý, Silver mới dedup. Chỉ kiểm khóa kỹ thuật (answer_id, user_id, question_id) là duy nhất.
 
-Submit: bash processing/spark/submit.sh validate_bronze.py
+Container Spark (Python 3.8) không có PyYAML, nên contract được Airflow (hoặc host) đọc + biên dịch
+rồi truyền vào qua --checks (base64). Chạy tay ở host:
+  bash processing/spark/submit.sh validate_bronze.py \\
+       --checks "$(uv run python processing/spark/contract_runner.py bundle dp1)"
 """
 
+import argparse
 import sys
 
 from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
 
-BRONZE = "s3a://bronze"
-META_COLS = {"ingest_ts", "source", "batch_id"}
-
-_results = []   # (tên check, passed, chi tiết)
+from contract_runner import decode_bundle, publish_schema, run_contracts
 
 
-def check(name: str, passed: bool, detail: str = "") -> None:
-    """Ghi lại + in kết quả 1 check."""
-    _results.append((name, passed, detail))
-    print(f"  [{'PASS' if passed else 'FAIL'}] {name}  {detail}")
+def parse_args() -> argparse.Namespace:
+    """Tham số: bundle contract (base64), địa chỉ DataHub GMS, run id của Airflow."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--checks", required=True, help="contract đã biên dịch (contract_runner bundle dp1)")
+    ap.add_argument("--gms", default="http://host.docker.internal:8085",
+                    help="DataHub GMS; chuỗi rỗng = không gửi kết quả")
+    ap.add_argument("--run-id", default=None, help="dag run id của Airflow")
+    return ap.parse_args()
 
 
 def main() -> None:
-    """Chạy toàn bộ data quality check trên Bronze."""
+    """Đăng ký bảng Bronze thành view, chạy contract DP1, gửi kết quả lên DataHub."""
+    args = parse_args()
+    contracts = decode_bundle(args.checks)
+
     spark = SparkSession.builder.appName("validate_bronze").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
+    for c in contracts:
+        path = "s3a://" + c["entity"].split(",")[1] + "/"      # bronze/raw_users -> s3a://bronze/raw_users/
+        df = spark.read.format("delta").load(path)
+        df.createOrReplaceTempView(c["table"])
+        if args.gms:   # công bố schema thực tế của bảng Bronze lên DataHub (MinIO không được crawl)
+            publish_schema(c["entity"], [(f.name, f.dataType.simpleString()) for f in df.schema.fields],
+                           args.gms)
 
-    aa = spark.read.format("delta").load(f"{BRONZE}/raw_attempt_answers/")
-    users = spark.read.format("delta").load(f"{BRONZE}/raw_users/")
-    questions = spark.read.format("delta").load(f"{BRONZE}/raw_questions/")
+    def scalar(sql: str):
+        """Chạy 1 câu SQL trả về 1 giá trị."""
+        return spark.sql(sql).collect()[0][0]
 
-    print("=== 1. Schema check — có đủ metadata ingest ===")
-    for name, df in [("raw_attempt_answers", aa), ("raw_users", users), ("raw_questions", questions)]:
-        check(f"{name}: có ingest_ts/source/batch_id", META_COLS.issubset(set(df.columns)))
+    def columns(table: str):
+        """Danh sách cột của view."""
+        return spark.table(table).columns
 
-    print("=== 2. Row count check — không rỗng / đúng số ===")
-    aa_count = aa.count()
-    check("raw_attempt_answers không rỗng", aa_count > 0, f"({aa_count:,} dòng)")
-    check("raw_users = 5,000", users.count() == 5000)
-    check("raw_questions = 8,000", questions.count() == 8000)
-
-    print("=== 3. Null check — key không NULL ===")
-    check("raw_attempt_answers.answer_id không NULL",
-          aa.filter(F.col("answer_id").isNull()).count() == 0)
-    check("raw_attempt_answers.attempt_id không NULL",
-          aa.filter(F.col("attempt_id").isNull()).count() == 0)
-    check("raw_users.user_id không NULL",
-          users.filter(F.col("user_id").isNull()).count() == 0)
-
-    print("=== 4. Uniqueness check — khóa kỹ thuật duy nhất ===")
-    check("raw_users.user_id duy nhất",
-          users.select("user_id").distinct().count() == users.count())
-    check("raw_questions.question_id duy nhất",
-          questions.select("question_id").distinct().count() == questions.count())
-    check("raw_attempt_answers.answer_id duy nhất",
-          aa.select("answer_id").distinct().count() == aa_count)
-
-    n_fail = sum(1 for _, p, _ in _results if not p)
-    print(f"\n>>> TỔNG: {len(_results) - n_fail}/{len(_results)} PASS, {n_fail} FAIL")
+    n_fail = run_contracts(contracts, scalar, columns, args.gms or None, args.run_id)
     spark.stop()
-
     if n_fail > 0:
         sys.exit(1)     # báo FAIL cho Airflow
-    print(">>> VALIDATE BRONZE OK: tất cả check PASS.")
+    print(">>> VALIDATE BRONZE OK: data contract DP1 PASS.")
 
 
 if __name__ == "__main__":
