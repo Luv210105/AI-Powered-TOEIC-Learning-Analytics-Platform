@@ -77,7 +77,8 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 ├── processing/
 │   ├── spark/                    # Spark jobs: ingest_bronze, silver_transform, gold_dim/fact,
 │   │                             #   feature_offline, opt_* (tối ưu), validate_bronze, submit.sh
-│   ├── flink/                    # Flink jobs: flink_stream (windowing), flink_to_bronze
+│   ├── flink/                    # Flink jobs: flink_stream (windowing, baseline/optimized), flink_to_bronze,
+│   │                             #   run_flink_job (submit theo config), burst_benchmark (đo burst)
 │   ├── warehouse_index.py        # tối ưu index Postgres
 │   ├── validate_gold.py          # validate DP2
 │   └── validate_features.py      # validate DP3
@@ -118,7 +119,7 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 | [data_generator.md](docs/data_generator.md) | Section 01: 7 bảng + 4 lỗi offline + Data Quality Report |
 | [schema_design.md](docs/schema_design.md) | Section 02: Bronze/Silver/Gold, SCD2, ERD, naming, glossary |
 | [spark_optimization.md](docs/spark_optimization.md) | 4 lỗi offline: baseline → optimize + Spark UI |
-| [flink_streaming.md](docs/flink_streaming.md) | Streaming: windowing + watermark + dedup + Flink UI |
+| [flink_streaming.md](docs/flink_streaming.md) | Streaming: config generator, windowing + watermark + dedup, xử lý burst (baseline → optimized) + Flink UI |
 | [storage_optimization.md](docs/storage_optimization.md) | Compaction/Z-ORDER (lakehouse) + index (warehouse) |
 | [orchestration.md](docs/orchestration.md) | Airflow: 3 DAG DP1/DP2/DP3, connections/variables |
 | [governance.md](docs/governance.md) | DataHub: metadata + lineage + data contract |

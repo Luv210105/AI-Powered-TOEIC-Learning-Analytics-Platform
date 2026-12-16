@@ -3,16 +3,21 @@ stream_generator.py — Section 01 (streaming): bắn event TOEIC vào Kafka top
 
 Mỗi event có 2 mốc thời gian: event_timestamp (lúc sự kiện xảy ra) vs created_ts (lúc bản ghi
 được tạo/gửi). CỐ TÌNH cài 3 lỗi streaming:
-  - Burst        : xen kẽ khung tốc độ cao (mô phỏng spike 19-22h / trước kỳ thi).
-  - Late arrival : ~12% event có event_timestamp SỚM hơn created_ts (mobile offline sync) -> out-of-order/late.
-  - Duplicate    : ~1.5% event gửi lại với cùng event_id.
+  - Burst        : mode `realtime` xen kẽ khung tốc độ cao (burst_eps) theo chu kỳ; mode `backlog`
+                   bắn dồn N event không nghỉ (spike cực đại, dùng cho benchmark Flink).
+  - Late arrival : ~late_arrival_rate event có event_timestamp SỚM hơn created_ts -> out-of-order/late.
+  - Duplicate    : ~duplicate_rate event gửi lại với cùng event_id.
 
-Tham số lỗi lấy từ generator/config.yaml; tốc độ bắn điều khiển bằng CLI (để demo nhanh).
-Chạy: uv run python generator/stream_generator.py --events 5000
+MỌI tham số lấy từ mục `streaming:` trong generator/config.yaml (không hardcode trong code).
+CLI chỉ chọn mode / số event / topic (để chạy demo hoặc benchmark):
+  uv run python generator/stream_generator.py --events 5000                    # realtime
+  uv run python generator/stream_generator.py --mode backlog --topic toeic.events.burst
+Biến môi trường KAFKA_BOOTSTRAP (nếu có) ghi đè streaming.bootstrap_servers.
 """
 
 import argparse
 import json
+import os
 import random
 import time
 import uuid
@@ -23,8 +28,7 @@ import yaml
 from confluent_kafka import Producer
 
 CONFIG = yaml.safe_load(open(Path(__file__).parent / "config.yaml", encoding="utf-8"))
-TOPIC = "toeic.events"
-BOOTSTRAP = "localhost:9092"
+STREAM = CONFIG["streaming"]
 
 EVENT_TYPES = ["login", "lesson_opened", "lesson_completed", "question_answered",
                "flashcard_reviewed", "audio_replay", "mock_test_started", "mock_test_submitted"]
@@ -34,8 +38,9 @@ def make_event(rng: random.Random) -> dict:
     """Sinh 1 event; ~late_arrival_rate event có event_timestamp sớm hơn (late/out-of-order)."""
     # naive UTC, độ chính xác mili-giây -> ISO-8601 sạch cho Flink TIMESTAMP(3)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if rng.random() < CONFIG["late_arrival_rate"]:
-        event_ts = now - timedelta(seconds=rng.randint(60, 1800))   # xảy ra sớm 1-30 phút, tới muộn
+    if rng.random() < STREAM["late_arrival_rate"]:
+        lo, hi = STREAM["late_delay_sec"]
+        event_ts = now - timedelta(seconds=rng.randint(lo, hi))     # xảy ra sớm, tới muộn
     else:
         event_ts = now
 
@@ -59,44 +64,67 @@ def make_event(rng: random.Random) -> dict:
     return ev
 
 
-def main() -> None:
-    """Bắn event vào Kafka theo tốc độ có xen kẽ burst, kèm late + duplicate."""
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--events", type=int, default=5000, help="tổng số event bắn")
-    ap.add_argument("--normal-eps", type=float, default=40, help="event/giây lúc bình thường")
-    ap.add_argument("--burst-eps", type=float, default=400, help="event/giây lúc burst")
-    args = ap.parse_args()
+def in_burst_window(now_sec: float) -> bool:
+    """True nếu thời điểm hiện tại rơi vào khung burst (burst_duration_sec đầu mỗi burst_period_sec)."""
+    return now_sec % STREAM["burst_period_sec"] < STREAM["burst_duration_sec"]
 
+
+def produce(producer: Producer, topic: str, ev: dict) -> None:
+    """Gửi 1 event; nếu hàng đợi local của producer đầy (mode backlog) thì chờ giải phóng rồi gửi lại."""
+    while True:
+        try:
+            producer.produce(topic, key=str(ev["user_id"]), value=json.dumps(ev))
+            return
+        except BufferError:
+            producer.poll(0.1)
+
+
+def main() -> None:
+    """Bắn event vào Kafka (realtime: có khung burst; backlog: dồn không nghỉ), kèm late + duplicate."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=["realtime", "backlog"], default="realtime")
+    ap.add_argument("--events", type=int, default=None,
+                    help="tổng số event (mặc định: 5000 cho realtime, streaming.backlog_events cho backlog)")
+    ap.add_argument("--topic", default=STREAM["topic"])
+    args = ap.parse_args()
+    total = args.events or (STREAM["backlog_events"] if args.mode == "backlog" else 5000)
+
+    bootstrap = os.getenv("KAFKA_BOOTSTRAP", STREAM["bootstrap_servers"])
     rng = random.Random(CONFIG["random_seed"])
-    producer = Producer({"bootstrap.servers": BOOTSTRAP, "linger.ms": 50})
+    producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 50})
     recent: list[dict] = []   # buffer để tạo duplicate
     sent = 0
+    t0 = time.time()
 
-    print(f">>> Bắn {args.events} event vào {TOPIC} (normal {args.normal_eps} eps / burst {args.burst_eps} eps)")
-    while sent < args.events:
-        # burst 5 giây mỗi 20 giây (mô phỏng spike theo giờ)
-        in_burst = int(time.time()) % 20 < 5
+    print(f">>> [{args.mode}] bắn {total:,} event vào {args.topic} @ {bootstrap} "
+          f"(normal {STREAM['normal_eps']} eps / burst {STREAM['burst_eps']} eps)")
+    while sent < total:
+        burst = in_burst_window(time.time())
 
         ev = make_event(rng)
-        producer.produce(TOPIC, key=str(ev["user_id"]), value=json.dumps(ev))
+        produce(producer, args.topic, ev)
         recent.append(ev)
-        recent = recent[-300:]
+        recent = recent[-STREAM["duplicate_lookback"]:]
         sent += 1
 
         # duplicate: gửi lại 1 event gần đây với cùng event_id
-        if rng.random() < CONFIG["duplicate_rate_stream"] and recent:
-            producer.produce(TOPIC, key=str(ev["user_id"]), value=json.dumps(rng.choice(recent)))
+        if rng.random() < STREAM["duplicate_rate"] and recent:
+            produce(producer, args.topic, rng.choice(recent))
             sent += 1
 
         if sent % 500 == 0:
             producer.poll(0)
-            print(f"  đã bắn {sent:,} event{'  [BURST]' if in_burst else ''}")
+        if sent % (50000 if args.mode == "backlog" else 500) == 0:
+            tag = "  [BURST]" if (burst and args.mode == "realtime") else ""
+            print(f"  đã bắn {sent:,} event{tag}")
 
-        time.sleep(1.0 / (args.burst_eps if in_burst else args.normal_eps))
+        if args.mode == "realtime":
+            time.sleep(1.0 / (STREAM["burst_eps"] if burst else STREAM["normal_eps"]))
 
     producer.flush()
-    print(f">>> XONG: đã bắn {sent:,} event (có late ~{CONFIG['late_arrival_rate']:.0%}, "
-          f"duplicate ~{CONFIG['duplicate_rate_stream']:.1%}).")
+    dt = time.time() - t0
+    print(f">>> XONG: {sent:,} event trong {dt:.1f}s (~{sent / dt:,.0f} eps); "
+          f"late ~{STREAM['late_arrival_rate']:.0%}, duplicate ~{STREAM['duplicate_rate']:.1%}.")
 
 
 if __name__ == "__main__":

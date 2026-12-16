@@ -150,6 +150,7 @@ services:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
+        metrics.fetcher.update-interval: 1000   # Flink UI/REST cập nhật metric mỗi 1s (mặc định 10s) để đo burst
         s3.endpoint: http://minio:9000
         s3.path.style.access: true
         s3.access-key: ${MINIO_ROOT_USER}
@@ -171,7 +172,7 @@ services:
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
-        taskmanager.numberOfTaskSlots: 2
+        taskmanager.numberOfTaskSlots: 3   # = số partition của toeic.events (parallelism 3, mỗi subtask 1 partition)
         s3.endpoint: http://minio:9000
         s3.path.style.access: true
         s3.access-key: ${MINIO_ROOT_USER}

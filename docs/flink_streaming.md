@@ -9,6 +9,8 @@ stream_generator.py ──event JSON──► Kafka (toeic.events) ──► Fli
 
 - Generator: [`generator/stream_generator.py`](../generator/stream_generator.py)
 - Flink windowing: [`processing/flink/flink_stream.py`](../processing/flink/flink_stream.py)
+- Submit job (đọc config): [`processing/flink/run_flink_job.py`](../processing/flink/run_flink_job.py)
+- Benchmark burst: [`processing/flink/burst_benchmark.py`](../processing/flink/burst_benchmark.py)
 - Flink → Bronze: [`processing/flink/flink_to_bronze.py`](../processing/flink/flink_to_bronze.py)
 
 ---
@@ -18,13 +20,36 @@ stream_generator.py ──event JSON──► Kafka (toeic.events) ──► Fli
 Mỗi event có **2 mốc thời gian**: `event_timestamp` (lúc sự kiện xảy ra) vs `created_ts` (lúc
 bản ghi được tạo/gửi). Cố tình cài **3 lỗi streaming**:
 
-| Lỗi | Cách cài | Tham số |
+| Lỗi | Cách cài | Tham số (`streaming:` trong config) |
 |-----|----------|---------|
-| **Burst** | xen kẽ khung tốc độ cao (5s burst mỗi 20s) — mô phỏng spike 19-22h | `--burst-eps` |
-| **Late arrival / out-of-order** | ~12% event có `event_timestamp` sớm hơn `created_ts` 1-30 phút | `late_arrival_rate` |
-| **Duplicate** | ~1.5% event gửi lại cùng `event_id` | `duplicate_rate_stream` |
+| **Burst** | mode `realtime`: 5s burst mỗi 20s (x10 tốc độ) — mô phỏng spike 19-22h; mode `backlog`: bắn dồn 1 triệu event không nghỉ | `normal_eps`, `burst_eps`, `burst_period_sec`, `burst_duration_sec`, `backlog_events` |
+| **Late arrival / out-of-order** | ~12% event có `event_timestamp` sớm hơn `created_ts` 1-30 phút | `late_arrival_rate`, `late_delay_sec` |
+| **Duplicate** | ~1.5% event gửi lại cùng `event_id` (chọn trong 300 event gần nhất) | `duplicate_rate`, `duplicate_lookback` |
 
-Chạy: `uv run python generator/stream_generator.py --events 5000`
+### Generator configuration
+Toàn bộ tham số streaming khai báo ở **một chỗ**: mục `streaming:` trong
+[`generator/config.yaml`](../generator/config.yaml). Generator đọc trực tiếp; job Flink nhận qua
+`run_flink_job.py` (image Flink không có PyYAML nên script ở host đọc config rồi truyền tham số).
+
+| Tham số | Giá trị | Ai dùng | Ý nghĩa |
+|---|---|---|---|
+| `topic` | `toeic.events` | generator, Flink | topic Kafka (3 partition) |
+| `bootstrap_servers` / `flink_bootstrap` | `localhost:9092` / `kafka:29092` | generator / Flink | địa chỉ Kafka từ host / trong mạng compose |
+| `normal_eps` | 40 | generator, Flink | tốc độ bình thường (event/giây); cũng là gốc để tính ngưỡng burst |
+| `burst_eps` | 400 | generator | tốc độ trong khung burst |
+| `burst_period_sec` / `burst_duration_sec` | 20 / 5 | generator | mỗi 20 giây có 5 giây burst |
+| `backlog_events` | 1.000.000 | generator (mode backlog) | số event bắn dồn cho benchmark |
+| `late_arrival_rate` / `late_delay_sec` | 0.12 / [60, 1800] | generator | tỷ lệ event tới muộn và độ trễ (giây) |
+| `duplicate_rate` / `duplicate_lookback` | 0.015 / 300 | generator | tỷ lệ gửi lại và phạm vi chọn event để gửi lại |
+| `window_sec` | 30 | Flink | độ dài TUMBLE window |
+| `watermark_delay_sec` | 5 | Flink | watermark = `event_timestamp - 5s` |
+| `burst_factor` | 3 | Flink | cờ burst khi `events_per_sec > 3 x normal_eps` (= 120) |
+
+Chạy:
+```bash
+uv run python generator/stream_generator.py --events 5000                               # realtime
+uv run python generator/stream_generator.py --mode backlog --topic toeic.events.burst   # spike
+```
 
 ---
 
@@ -55,9 +80,10 @@ SELECT
     COUNT(*)                            AS n_events,
     COUNT(DISTINCT event_id)            AS n_unique_events,
     COUNT(*) - COUNT(DISTINCT event_id) AS n_duplicate,
+    COUNT(*) * 1.0 / 30                 AS events_per_sec,
     ROUND(SUM(CASE WHEN event_type='question_answered' AND is_correct THEN 1 ELSE 0 END) * 1.0
           / NULLIF(SUM(CASE WHEN event_type='question_answered' THEN 1 ELSE 0 END), 0), 3) AS f_correct_rate,
-    COUNT(*) > 1500                     AS f_burst_flag
+    COUNT(*) * 1.0 / 30 > 120           AS f_burst_flag   -- 120 = burst_factor x normal_eps (config)
 FROM TABLE(TUMBLE(TABLE events, DESCRIPTOR(event_timestamp), INTERVAL '30' SECOND))
 GROUP BY window_start, window_end
 ```
@@ -68,7 +94,7 @@ GROUP BY window_start, window_end
 |-----|-------|-----------|
 | **Late/out-of-order** | event-time + watermark (event muộn quá watermark bị loại; event lệch được xếp đúng window event-time) | Flink UI: **Low Watermark** advancing |
 | **Duplicate** | so `n_events` vs `n_unique_events` trong window | cột **n_duplicate** = 8/42/45/74 |
-| **Burst** | cờ `f_burst_flag` khi window vượt ngưỡng; parallelism 2 để bắt kịp | window đông → **f_burst_flag=true**, Flink UI backpressure 0% |
+| **Burst** | Kafka làm bộ đệm + backpressure; parallelism = số partition; local-global + split distinct aggregation. `f_burst_flag` chỉ để giám sát | [mục 2b](#2b-xử-lý-burst--baseline--optimized): cùng backlog 1 triệu event, 3,17s → 2,67s; dữ liệu shuffle 1.000.000 → ~19.000 record |
 
 Kết quả window (print sink):
 ```
@@ -82,6 +108,94 @@ Kết quả window (print sink):
 
 ![Flink window output](images/phase7/flink-window-output.png)
 *Kết quả window: n_events / n_unique / n_duplicate / f_correct_rate / f_burst_flag.*
+
+---
+
+## 2b. Xử lý burst — baseline → optimized
+
+### Burst gây ra vấn đề gì
+Khi lượng event tăng vọt (19-22h, sát ngày thi), job streaming gặp:
+1. **Lag tăng**: Flink đọc không kịp, event dồn lại trong Kafka, kết quả window ra trễ.
+2. **Nút cổ chai ở bước aggregation**: query chỉ `GROUP BY window_start, window_end` nên **mọi event
+   của 1 window phải về cùng 1 subtask**. Thêm `COUNT(DISTINCT event_id)` thì subtask đó phải giữ
+   **mọi** `event_id` trong state. Burst càng lớn, subtask này càng quá tải → backpressure ngược lên Source.
+
+`f_burst_flag` chỉ **phát hiện** burst (giám sát / làm feature giờ cao điểm cho ML), không phải cách xử lý.
+
+### Cách xử lý
+| Cơ chế | Cấu hình | Tác dụng |
+|---|---|---|
+| Kafka làm bộ đệm bền + backpressure | (có sẵn) | Burst dồn ở Kafka, Flink kéo theo sức của mình, **không mất dữ liệu**; lag tăng rồi giảm về 0 |
+| Parallelism = số partition | `parallelism.default = 3`, `taskmanager.numberOfTaskSlots: 3` | Baseline chạy p=2 với 3 partition → 1 subtask gánh 2 partition. Optimized: mỗi subtask đúng 1 partition |
+| Local-global aggregation | `table.optimizer.agg-phase-strategy = TWO_PHASE` | Mỗi subtask **gộp cục bộ** trước khi gửi qua mạng → subtask cuối chỉ nhận kết quả từng phần |
+| Split distinct | `table.optimizer.distinct-agg.split.enabled = true` (64 bucket) | Chia `COUNT(DISTINCT event_id)` theo `hash(event_id) % 64` để **3 subtask cùng đếm**, rồi cộng lại |
+| Source idle-timeout | `table.exec.source.idle-timeout = 10 s` | Sau burst, partition nào rảnh không làm kẹt watermark → window vẫn đóng đúng hạn |
+
+Code: hàm `configure()` trong [`flink_stream.py`](../processing/flink/flink_stream.py), chọn bằng `--mode baseline|optimized`.
+
+### Execution plan (`run_flink_job.py --mode <mode> --explain`)
+Baseline — toàn bộ event đổ về **1** subtask (`distribution=[single]`) rồi mới đếm distinct:
+```
+WindowAggregate(... COUNT(*), COUNT(DISTINCT event_id) ...)
++- Exchange(distribution=[single])
+   +- Calc(...)
+      +- TableSourceScan(events, watermark=[event_timestamp - 5s])
+```
+Optimized — chia theo bucket rồi gộp 2 tầng:
+```
+GlobalWindowAggregate(...)                                 ← 1 subtask, chỉ nhận kết quả từng phần
++- Exchange(distribution=[single])
+   +- LocalWindowAggregate(...)
+      +- GlobalWindowAggregate(groupBy=[$f5], COUNT(DISTINCT event_id) ...)   ← 3 subtask song song
+         +- Exchange(distribution=[hash[$f5]])
+            +- LocalWindowAggregate(groupBy=[$f5], ...)    ← gộp cục bộ ngay sau Source
+               +- Calc(..., MOD(HASH_CODE(event_id), 64) AS $f5)
+                  +- TableSourceScan(events, ..., idletimeout=[10000])
+```
+
+### Thí nghiệm: "backlog spike"
+[`burst_benchmark.py`](../processing/flink/burst_benchmark.py) tạo burst lớn nhất có thể và **lặp lại được**:
+1. Bắn dồn **1.000.000 event** vào topic riêng `toeic.events.burst` (3 partition) trong ~11 giây
+   (~90 nghìn event/giây, gấp ~225 lần tốc độ burst realtime).
+2. Submit job ở chế độ `--bounded`: đọc từ offset đầu tới offset cuối rồi dừng. Job phải "nuốt" cả
+   backlog một lúc — đúng tình huống sau một đợt burst dồn vào Kafka.
+3. Job FINISHED → lấy `duration` do Flink ghi (ms) và số record từng vertex. Mỗi mode chạy **3 lần**, lấy median.
+4. Trong lúc chạy, poll REST mỗi 0,5 giây để ghi `pendingRecords` (lag Kafka).
+
+```bash
+uv run python processing/flink/burst_benchmark.py            # kết quả: docs/benchmarks/flink_burst.json
+```
+
+### Kết quả (1 TaskManager, 16 core, cùng 1 backlog)
+| | Baseline | Optimized |
+|---|---|---|
+| Thời gian xử lý (3 lần) | 3,17 / 3,07 / 4,16 s | 2,90 / 2,67 / 2,55 s |
+| **Median** | **3,17 s** | **2,67 s** (−16%) |
+| Throughput median | 315.060 rec/s | 374.813 rec/s (+19%) |
+| Record gửi qua mạng tới bước aggregation | **1.000.000** (84,9 MB), tất cả về 1 subtask | **17.351–19.482** (54,8 MB), chia cho 3 subtask |
+| Record tới subtask cuối cùng | 1.000.000 | **180** |
+| Lag Kafka ở giây ~2,6 sau khi submit | 172.918–483.561 event chưa đọc | 0–122.018 event chưa đọc |
+
+**Kết quả không đổi:** cả 6 lần chạy cho cùng 1 dòng cho window burst →
+tối ưu không làm sai hay mất dữ liệu:
+```
++I[2026-12-16T04:09, 2026-12-16T04:09:30, 880368, 867157, 13211, 29345.6, 0.5, true]
+```
+
+![Flink burst baseline](images/phase7/flink-burst-baseline.png)
+*Baseline: Source (p=2) → GLOBAL → WindowAggregate (p=1). Subtask aggregation nhận đủ 1.000.000 record / 84,9 MB.*
+
+![Flink burst optimized](images/phase7/flink-burst-optimized.png)
+*Optimized: Source + LocalWindowAggregate (p=3) → HASH → GlobalWindowAggregate theo bucket (p=3) → GLOBAL → subtask cuối (p=1).
+Chỉ 17.351 record qua mạng, subtask cuối nhận 180 record.*
+
+### Giới hạn của thí nghiệm
+- Chạy trên **1 máy** (1 TaskManager): mọi subtask dùng chung CPU, và phần lớn thời gian là parse JSON
+  ở Source, nên tốc độ chỉ tăng ~16%. Lợi ích chính là **bỏ nút cổ chai 1 subtask** (record tới đó
+  giảm từ 1 triệu xuống 180); khi chạy nhiều TaskManager hoặc burst lớn hơn, khoảng cách sẽ rõ hơn.
+- `duration` gồm cả thời gian khởi động job (~1 giây) cho cả 2 mode.
+- Backlog giới hạn ở 1 triệu event do ổ đĩa máy dev gần đầy; metric busy/backpressure cập nhật 1s/lần
+  nên quá thô cho job ~3 giây, không dùng làm bằng chứng.
 
 ---
 
@@ -105,6 +219,10 @@ theo ngày `dt`). File được finalize qua **checkpoint** (30s).
 |---------|---------|------|
 | Kafka (KRaft) | message broker topic `toeic.events` | 9092 |
 | Flink jobmanager | điều phối + Flink UI | 8082 |
-| Flink taskmanager | thực thi (2 slots) | — |
+| Flink taskmanager | thực thi (3 slots = 3 partition) | — |
 
-Submit Flink job: `docker compose exec flink-jobmanager flink run -d -py /opt/flink/jobs/<job>.py`
+Submit job windowing (tham số lấy từ config): `uv run python processing/flink/run_flink_job.py --mode optimized`
+
+Submit job ghi Bronze: `docker compose exec flink-jobmanager flink run -d -py /opt/flink/jobs/flink_to_bronze.py`
+
+Jobmanager đặt `metrics.fetcher.update-interval: 1000` để Flink UI/REST cập nhật metric mỗi giây (mặc định 10s).
