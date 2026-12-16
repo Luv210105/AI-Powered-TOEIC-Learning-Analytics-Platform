@@ -77,3 +77,4 @@ streaming:
   window_sec: 30              # TUMBLE window trên event-time
   watermark_delay_sec: 5      # watermark = event_timestamp - 5s
   burst_factor: 3             # window bị gắn cờ burst khi eps > burst_factor x normal_eps
+  dedup_ttl_sec: 3600         # Flink nhớ event_id đã thấy 1 giờ để bỏ bản trùng (duplicate gửi lại trong vài giây)

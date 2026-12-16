@@ -5,7 +5,7 @@ flink_to_bronze.py — Phase 7.4: ghi stream RAW vào Bronze (MinIO).
 - Ghi RAW (giữ nguyên lỗi, kể cả duplicate) ra s3a://bronze/stream_events/ (JSON, partition theo ngày).
 
 LƯU Ý kiến trúc: Bronze = raw nên KHÔNG dedup ở đây (giống offline: Bronze giữ dup, Silver mới dedup).
-Việc dedup theo event_id đã được DEMO ở flink_stream.py (window đếm n_duplicate) và sẽ áp ở streaming Silver.
+Dedup theo event_id nằm ở flink_stream.py (ROW_NUMBER keep-first + state TTL, trước khi tính window).
 
 Cần checkpointing để filesystem sink commit file (chuyển in-progress -> finished).
 Submit: docker compose exec flink-jobmanager flink run -d -py /opt/flink/jobs/flink_to_bronze.py
@@ -17,13 +17,13 @@ BOOTSTRAP = "kafka:29092"
 
 
 def main() -> None:
-    """Kafka -> dedup theo event_id -> ghi Bronze (MinIO) dạng JSON partition theo ngày."""
+    """Kafka -> ghi RAW (không dedup) vào Bronze (MinIO) dạng JSON partition theo ngày."""
     t_env = TableEnvironment.create(EnvironmentSettings.in_streaming_mode())
     # checkpoint 30s để filesystem sink finalize file trên MinIO
     t_env.get_config().set("execution.checkpointing.interval", "30 s")
     t_env.get_config().set("parallelism.default", "2")
 
-    # --- Source: Kafka + event-time (dùng cho dedup keep-first) ---
+    # --- Source: Kafka (đọc nguyên trạng, không watermark vì chỉ ghi RAW) ---
     t_env.execute_sql(f"""
         CREATE TABLE events (
             event_id STRING,

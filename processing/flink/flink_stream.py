@@ -4,7 +4,14 @@ flink_stream.py — Phase 7.3: Flink job xử lý streaming từ Kafka topic toe
 Xử lý lỗi streaming:
   - Late / out-of-order : dùng EVENT-TIME + WATERMARK (event_timestamp - watermark_delay). Event tới
                           muộn quá watermark bị coi là late (Flink UI: numLateRecordsDropped).
-  - Duplicate           : trong mỗi window, so COUNT(*) với COUNT(DISTINCT event_id) -> số trùng.
+  - Duplicate           : DEDUP THẬT trước khi tính window (--dedup on, mặc định):
+                            ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY proc_time) = 1
+                          -> giữ bản ĐẦU TIÊN của mỗi event_id, bỏ các bản gửi lại. Flink nhớ event_id đã
+                          thấy trong keyed state; state TTL (dedup_ttl_sec) xoá event_id cũ để state không
+                          phình mãi. Sắp theo processing time nên kết quả là luồng append-only và
+                          event_timestamp vẫn là event-time -> window phía sau chạy bình thường.
+                          Cột n_duplicate = COUNT(*) - COUNT(DISTINCT event_id) trong window dùng để KIỂM
+                          CHỨNG: sau dedup phải bằng 0 (--dedup off để thấy số trùng gốc).
   - Burst               : 2 chế độ chạy để so sánh trên CÙNG 1 backlog (xem burst_benchmark.py):
       * baseline  : parallelism 2 (< 3 partition Kafka), aggregation 1 pha. Khi burst, toàn bộ event
                     của 1 window dồn về 1 subtask duy nhất (GROUP BY chỉ theo window) và COUNT DISTINCT
@@ -43,15 +50,22 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--watermark-sec", type=int, default=5)
     ap.add_argument("--burst-eps", type=float, default=120.0,
                     help="ngưỡng events/giây để gắn cờ burst (= burst_factor x normal_eps)")
+    ap.add_argument("--dedup", choices=["on", "off"], default="on",
+                    help="on: bỏ event trùng event_id trước khi tính window; off: giữ nguyên (để so sánh)")
+    ap.add_argument("--dedup-ttl-sec", type=int, default=3600,
+                    help="thời gian nhớ event_id đã thấy (state TTL)")
     ap.add_argument("--bounded", action="store_true",
                     help="đọc tới offset cuối hiện tại rồi dừng (benchmark: job FINISHED, đo được thời gian chính xác)")
     ap.add_argument("--explain", action="store_true", help="chỉ in execution plan, không chạy job")
     return ap.parse_args()
 
 
-def configure(t_env: TableEnvironment, mode: str) -> None:
-    """Đặt cấu hình runtime theo chế độ baseline / optimized."""
+def configure(t_env: TableEnvironment, mode: str, dedup_ttl_sec: int) -> None:
+    """Đặt cấu hình runtime theo chế độ baseline / optimized + TTL cho state dedup."""
     cfg = t_env.get_config()
+    # TTL cho state của operator không phải window (ở đây: dedup theo event_id). State window tự
+    # dọn khi window đóng nên không bị ảnh hưởng.
+    cfg.set("table.exec.state.ttl", f"{dedup_ttl_sec} s")
     if mode == "baseline":
         cfg.set("parallelism.default", "2")
         cfg.set("table.optimizer.agg-phase-strategy", "ONE_PHASE")
@@ -64,10 +78,10 @@ def configure(t_env: TableEnvironment, mode: str) -> None:
 
 
 def main() -> None:
-    """Dựng pipeline Kafka -> window aggregation -> print."""
+    """Dựng pipeline Kafka -> dedup theo event_id -> window aggregation -> print."""
     args = parse_args()
     t_env = TableEnvironment.create(EnvironmentSettings.in_streaming_mode())
-    configure(t_env, args.mode)
+    configure(t_env, args.mode, args.dedup_ttl_sec)
 
     # --- Source: Kafka + event-time + watermark ---
     bounded = ",\n            'scan.bounded.mode' = 'latest-offset'" if args.bounded else ""
@@ -81,6 +95,7 @@ def main() -> None:
             question_id INT,
             part INT,
             is_correct BOOLEAN,
+            proc_time AS PROCTIME(),                -- thời điểm Flink nhận event (dùng cho dedup)
             WATERMARK FOR event_timestamp AS event_timestamp - INTERVAL '{args.watermark_sec}' SECOND
         ) WITH (
             'connector' = 'kafka',
@@ -108,6 +123,19 @@ def main() -> None:
         ) WITH ('connector' = 'print')
     """)
 
+    # --- Dedup: giữ bản đầu tiên của mỗi event_id ---
+    t_env.execute_sql("""
+        CREATE TEMPORARY VIEW events_dedup AS
+        SELECT event_id, event_type, event_timestamp, created_ts, user_id, question_id, part, is_correct
+        FROM (
+            SELECT *,
+                   ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY proc_time ASC) AS rn
+            FROM events
+        )
+        WHERE rn = 1
+    """)
+    src = "events_dedup" if args.dedup == "on" else "events"
+
     # --- Windowing: TUMBLE trên event-time ---
     query = f"""
         INSERT INTO window_stats
@@ -123,7 +151,7 @@ def main() -> None:
                 / NULLIF(SUM(CASE WHEN event_type = 'question_answered' THEN 1 ELSE 0 END), 0), 3
             )                                          AS f_correct_rate,
             COUNT(*) * 1.0 / {args.window_sec} > {args.burst_eps} AS f_burst_flag
-        FROM TABLE(TUMBLE(TABLE events, DESCRIPTOR(event_timestamp), INTERVAL '{args.window_sec}' SECOND))
+        FROM TABLE(TUMBLE(TABLE {src}, DESCRIPTOR(event_timestamp), INTERVAL '{args.window_sec}' SECOND))
         GROUP BY window_start, window_end
     """
     if args.explain:

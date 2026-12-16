@@ -26,9 +26,9 @@ Tất cả ✅ = có code/doc/ảnh minh chứng.
 | Offline: high cardinality | generator | Spark: approx_count_distinct, shuffle 10.5MiB→2.7KiB |
 | Offline: schema evolution | partition cũ thiếu cột | Spark: fillna, 474k NULL→0 |
 | Offline: duplicate | 2% answers | Spark: dropDuplicates 46k→0 |
-| Streaming: burst | 19-22h spike | Flink: f_burst_flag |
+| Streaming: burst | 19-22h spike (30s burst mỗi 120s) | Flink: parallelism = partition, local-global + split distinct; 1M backlog 3,17s → 2,67s; f_burst_flag để giám sát |
 | Streaming: late/out-of-order | ~12% event | Flink: event-time + watermark |
-| Streaming: duplicate | 1.5% event | Flink: n_events vs distinct event_id |
+| Streaming: duplicate | 1.5% event | Flink: dedup ROW_NUMBER keep-first theo event_id + state TTL → n_duplicate 13.211→0 |
 
 ## Checklist cuối
 - [x] 3 data pipeline (DP1/DP2/DP3), mỗi cái ingest + validate

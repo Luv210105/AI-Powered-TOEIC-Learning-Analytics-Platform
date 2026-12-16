@@ -44,6 +44,7 @@ Toàn bộ tham số streaming khai báo ở **một chỗ**: mục `streaming:`
 | `window_sec` | 30 | Flink | độ dài TUMBLE window |
 | `watermark_delay_sec` | 5 | Flink | watermark = `event_timestamp - 5s` |
 | `burst_factor` | 3 | Flink | cờ burst khi `events_per_sec > 3 x normal_eps` (= 120) |
+| `dedup_ttl_sec` | 3600 | Flink | thời gian Flink nhớ `event_id` đã thấy để bỏ bản trùng (state TTL) |
 
 Chạy:
 ```bash
@@ -70,9 +71,33 @@ CREATE TABLE events (
         'properties.bootstrap.servers'='kafka:29092', 'format'='json', ...)
 ```
 
+### Dedup theo `event_id` (trước khi tính window)
+Generator gửi lại ~1,5% event với **cùng `event_id`** (mô phỏng producer retry). Job giữ **bản đầu tiên**
+của mỗi `event_id`, bỏ các bản sau:
+
+```sql
+CREATE TEMPORARY VIEW events_dedup AS
+SELECT event_id, event_type, event_timestamp, created_ts, user_id, question_id, part, is_correct
+FROM (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY proc_time ASC) AS rn
+    FROM events                          -- proc_time AS PROCTIME(): lúc Flink nhận event
+)
+WHERE rn = 1
+```
+
+- **Cách Flink chạy:** shuffle theo `hash(event_id)` → operator `Deduplicate(keep=[FirstRow], key=[event_id])`.
+  Mỗi `event_id` đã thấy được lưu trong **keyed state**; bản trùng tới sau bị bỏ ngay, không phát gì ra.
+- **Vì sao `ORDER BY proc_time` + `rn = 1`:** đây là mẫu "keep first row" chuẩn của Flink. Kết quả là luồng
+  **append-only** (không có bản ghi sửa/xoá) và `event_timestamp` vẫn là event-time attribute → window
+  TUMBLE phía sau chạy bình thường. Nếu giữ bản cuối (`DESC`) thì Flink phải phát lệnh sửa (retract), window TVF không nhận.
+- **State TTL:** `table.exec.state.ttl = dedup_ttl_sec` (3600 s). Bản trùng chỉ tới sau vài giây, nên nhớ 1 giờ là
+  dư; sau đó Flink xoá `event_id` cũ để state không phình mãi. Đổi lại: bản trùng tới muộn hơn 1 giờ sẽ lọt qua.
+  State của window tự dọn khi window đóng, không bị TTL ảnh hưởng.
+- Bật/tắt bằng `--dedup on|off` (mặc định `on`) để so sánh.
+
 ### Windowing (rubric: capture đoạn code window)
-**TUMBLE 30s** trên event-time, tính `f_correct_rate` (đại diện `f_correct_rate_60m`), đếm event,
-phát hiện duplicate (`n_events` vs `COUNT(DISTINCT event_id)`), và cờ burst:
+**TUMBLE 30s** trên event-time (đọc từ `events_dedup`), tính `f_correct_rate` (đại diện `f_correct_rate_60m`),
+đếm event, cột kiểm chứng `n_duplicate` (`n_events` - `COUNT(DISTINCT event_id)`, sau dedup phải = 0) và cờ burst:
 
 ```sql
 INSERT INTO window_stats
@@ -85,7 +110,7 @@ SELECT
     ROUND(SUM(CASE WHEN event_type='question_answered' AND is_correct THEN 1 ELSE 0 END) * 1.0
           / NULLIF(SUM(CASE WHEN event_type='question_answered' THEN 1 ELSE 0 END), 0), 3) AS f_correct_rate,
     COUNT(*) * 1.0 / 30 > 120           AS f_burst_flag   -- 120 = burst_factor x normal_eps (config)
-FROM TABLE(TUMBLE(TABLE events, DESCRIPTOR(event_timestamp), INTERVAL '30' SECOND))
+FROM TABLE(TUMBLE(TABLE events_dedup, DESCRIPTOR(event_timestamp), INTERVAL '30' SECOND))
 GROUP BY window_start, window_end
 ```
 
@@ -94,7 +119,7 @@ GROUP BY window_start, window_end
 | Lỗi | Xử lý | Bằng chứng |
 |-----|-------|-----------|
 | **Late/out-of-order** | event-time + watermark (event muộn quá watermark bị loại; event lệch được xếp đúng window event-time) | Flink UI: **Low Watermark** advancing |
-| **Duplicate** | so `n_events` vs `n_unique_events` trong window | cột **n_duplicate** = 8/42/45/74 |
+| **Duplicate** | dedup `ROW_NUMBER` keep-first theo `event_id` + state TTL, trước khi tính window | [mục 2c](#2c-test-dedup): `n_duplicate` 13.211 → **0** ở window burst; realtime: 0 ở mọi window |
 | **Burst** | Kafka làm bộ đệm + backpressure; parallelism = số partition; local-global + split distinct aggregation. `f_burst_flag` chỉ để giám sát | [mục 2b](#2b-xử-lý-burst--baseline--optimized): cùng backlog 1 triệu event, 3,17s → 2,67s; dữ liệu shuffle 1.000.000 → ~19.000 record |
 
 Kết quả window (print sink):
@@ -236,6 +261,52 @@ window_start  window_end  n_events n_unique n_dup events_per_sec f_correct_rate 
 
 ---
 
+## 2c. Test dedup
+
+### Test 1 — cùng backlog, tắt vs bật dedup
+Job optimized, chế độ bounded, trên topic `toeic.events.burst` (1.000.000 event, có ~1,5% gửi lại):
+```bash
+uv run python processing/flink/run_flink_job.py --topic toeic.events.burst --bounded --dedup off --group-id t-off
+uv run python processing/flink/run_flink_job.py --topic toeic.events.burst --bounded --dedup on  --group-id t-on
+```
+
+| Window burst 04:09:00–04:09:30 | n_events | n_unique_events | n_duplicate | f_correct_rate |
+|---|---|---|---|---|
+| `--dedup off` | 880.368 | 867.157 | **13.211** | 0,500 |
+| `--dedup on` | 867.157 | 867.157 | **0** | 0,499 |
+
+- Bật dedup: `n_events` bằng **đúng** số `event_id` khác nhau khi tắt dedup (867.157) → bỏ đủ 13.211 bản
+  trùng, không bỏ nhầm event nào. Lặp lại 3 lần với `off`, window burst cho cùng 1 kết quả.
+- `n_duplicate = 0` ở **cả 60 window**, và ở mọi window `n_events(on) ≤ n_unique(off)`.
+- Thời gian xử lý tăng 2,6 s → 3,4 s: dedup thêm 1 lần shuffle toàn bộ event theo `hash(event_id)`
+  (chia cho 3 subtask nên không tạo lại nút cổ chai 1 subtask như baseline).
+
+**Lưu ý về 59 window "late":** các window trước 04:09 chỉ gồm event tới muộn 1–30 phút. Khi replay
+backlog, Flink đọc 1 triệu event trong ~3 giây còn watermark chỉ cập nhật 200 ms/lần, nên số event muộn
+lọt qua trước khi watermark tăng **thay đổi giữa các lần chạy** (cùng `--dedup off`: 10.156 / 7.249 /
+10.037 event). Vì vậy không so được từng window late giữa 2 chế độ; chỉ kiểm được `n_duplicate = 0`
+và `n_events(on) ≤ n_unique(off)`.
+
+### Test 2 — realtime trên `toeic.events`
+Job optimized (dedup on) chạy liên tục, generator bắn 270 giây (31.597 event, ~1,5% gửi lại):
+```
+window_start  window_end  n_events n_unique n_dup events_per_sec f_correct_rate f_burst_flag
+04:41:00      04:41:30      1.059    1.059     0      35.3        0.458         false
+04:41:30      04:42:00      1.053    1.053     0      35.1        0.556         false
+04:42:00      04:42:30     10.042   10.042     0     334.7        0.499         true
+04:42:30      04:43:00      1.048    1.048     0      34.9        0.443         false
+04:43:00      04:43:30      1.060    1.060     0      35.3        0.496         false
+04:43:30      04:44:00      1.039    1.039     0      34.6        0.507         false
+04:44:00      04:44:30     10.039   10.039     0     334.6        0.525         true
+04:44:30      04:45:00      1.069    1.069     0      35.6        0.443         false
+```
+- `n_duplicate = 0` ở mọi window. So với test realtime không dedup ở mục 2b (window burst 10.177–10.231
+  event, trong đó 148–160 bản trùng), window burst giờ còn ~10.040 event, khớp số event không trùng.
+- Cờ burst vẫn đúng 2 window burst. Job chạy 284 giây, 0 exception.
+- (Window đầu tiên có thêm 1 event muộn 26 phút lọt qua vì lúc đó watermark chưa tăng; bỏ qua.)
+
+---
+
 ## 3. Ghi stream RAW vào Bronze (MinIO)
 
 Job [`flink_to_bronze.py`](../processing/flink/flink_to_bronze.py) đọc Kafka → ghi **RAW**
@@ -243,7 +314,7 @@ Job [`flink_to_bronze.py`](../processing/flink/flink_to_bronze.py) đọc Kafka 
 theo ngày `dt`). File được finalize qua **checkpoint** (30s).
 
 > **Kiến trúc:** Bronze = raw nên KHÔNG dedup khi ghi (giống offline: Bronze giữ dup, Silver mới
-> dedup). Dedup đã được **demo** ở phần windowing (đếm `n_duplicate`).
+> dedup). Dedup theo `event_id` nằm ở job windowing `flink_stream.py` (mục 2 và 2c).
 
 ![Bronze stream events](images/phase7/bronze-stream-events.png)
 *MinIO: bronze/stream_events/dt=2026-07-22/ — file part-* raw event, partition theo ngày.*

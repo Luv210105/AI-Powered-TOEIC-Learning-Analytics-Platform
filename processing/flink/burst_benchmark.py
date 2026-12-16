@@ -86,7 +86,8 @@ def source_metric_names(job_id: str, vertex_id: str) -> dict:
 
 def run_once(mode: str, total: int, timeout: float) -> dict:
     """Chạy 1 job bounded tới khi FINISHED; trả về duration do Flink ghi + time series metric."""
-    job_id = submit(mode, TOPIC, f"bench-{mode}-{time.time_ns()}", bounded=True)
+    # dedup off: benchmark đo riêng phần xử lý burst (kết quả trong docs đo trước khi có dedup)
+    job_id = submit(mode, TOPIC, f"bench-{mode}-{time.time_ns()}", bounded=True, dedup="off")
     t0 = time.time()
     samples, names = [], {}
     while time.time() - t0 < timeout:
