@@ -11,6 +11,7 @@ Mỗi event có 2 mốc thời gian: event_timestamp (lúc sự kiện xảy ra)
 MỌI tham số lấy từ mục `streaming:` trong generator/config.yaml (không hardcode trong code).
 CLI chỉ chọn mode / số event / topic (để chạy demo hoặc benchmark):
   uv run python generator/stream_generator.py --events 5000                    # realtime
+  uv run python generator/stream_generator.py --duration-sec 360               # realtime 6 phút
   uv run python generator/stream_generator.py --mode backlog --topic toeic.events.burst
 Biến môi trường KAFKA_BOOTSTRAP (nếu có) ghi đè streaming.bootstrap_servers.
 """
@@ -86,8 +87,12 @@ def main() -> None:
     ap.add_argument("--events", type=int, default=None,
                     help="tổng số event (mặc định: 5000 cho realtime, streaming.backlog_events cho backlog)")
     ap.add_argument("--topic", default=STREAM["topic"])
+    ap.add_argument("--duration-sec", type=float, default=None,
+                    help="dừng sau N giây (realtime), bỏ qua --events")
     args = ap.parse_args()
     total = args.events or (STREAM["backlog_events"] if args.mode == "backlog" else 5000)
+    if args.duration_sec:
+        total = float("inf")
 
     bootstrap = os.getenv("KAFKA_BOOTSTRAP", STREAM["bootstrap_servers"])
     rng = random.Random(CONFIG["random_seed"])
@@ -96,9 +101,10 @@ def main() -> None:
     sent = 0
     t0 = time.time()
 
-    print(f">>> [{args.mode}] bắn {total:,} event vào {args.topic} @ {bootstrap} "
+    target = f"{args.duration_sec:.0f}s" if args.duration_sec else f"{total:,} event"
+    print(f">>> [{args.mode}] bắn {target} vào {args.topic} @ {bootstrap} "
           f"(normal {STREAM['normal_eps']} eps / burst {STREAM['burst_eps']} eps)")
-    while sent < total:
+    while sent < total and not (args.duration_sec and time.time() - t0 >= args.duration_sec):
         burst = in_burst_window(time.time())
 
         ev = make_event(rng)

@@ -57,8 +57,10 @@ streaming:
   # --- Burst (mode realtime): tốc độ thường xen kẽ khung burst theo chu kỳ ---
   normal_eps: 40              # event/giây lúc bình thường
   burst_eps: 400              # event/giây trong khung burst (x10)
-  burst_period_sec: 20        # cứ mỗi 20 giây ...
-  burst_duration_sec: 5       # ... có 5 giây burst (mô phỏng spike 19-22h / sát ngày thi, rút ngắn để demo)
+  burst_period_sec: 120       # cứ mỗi 120 giây ...
+  burst_duration_sec: 30      # ... có 30 giây burst (mô phỏng spike 19-22h / sát ngày thi, rút ngắn để demo).
+                              # Chu kỳ PHẢI dài hơn window_sec: khung burst = đúng 1 window 30s (cùng căn theo
+                              # epoch), 3 window sau hoàn toàn bình thường -> f_burst_flag phân biệt rõ.
 
   # --- Burst (mode backlog): spike cực đại — bắn dồn N event không nghỉ ---
   backlog_events: 1000000     # dùng cho benchmark Flink: cùng 1 backlog cho baseline và optimized

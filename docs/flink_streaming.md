@@ -22,7 +22,7 @@ bản ghi được tạo/gửi). Cố tình cài **3 lỗi streaming**:
 
 | Lỗi | Cách cài | Tham số (`streaming:` trong config) |
 |-----|----------|---------|
-| **Burst** | mode `realtime`: 5s burst mỗi 20s (x10 tốc độ) — mô phỏng spike 19-22h; mode `backlog`: bắn dồn 1 triệu event không nghỉ | `normal_eps`, `burst_eps`, `burst_period_sec`, `burst_duration_sec`, `backlog_events` |
+| **Burst** | mode `realtime`: 30s burst mỗi 120s (x10 tốc độ) — mô phỏng spike 19-22h; mode `backlog`: bắn dồn 1 triệu event không nghỉ | `normal_eps`, `burst_eps`, `burst_period_sec`, `burst_duration_sec`, `backlog_events` |
 | **Late arrival / out-of-order** | ~12% event có `event_timestamp` sớm hơn `created_ts` 1-30 phút | `late_arrival_rate`, `late_delay_sec` |
 | **Duplicate** | ~1.5% event gửi lại cùng `event_id` (chọn trong 300 event gần nhất) | `duplicate_rate`, `duplicate_lookback` |
 
@@ -37,7 +37,7 @@ Toàn bộ tham số streaming khai báo ở **một chỗ**: mục `streaming:`
 | `bootstrap_servers` / `flink_bootstrap` | `localhost:9092` / `kafka:29092` | generator / Flink | địa chỉ Kafka từ host / trong mạng compose |
 | `normal_eps` | 40 | generator, Flink | tốc độ bình thường (event/giây); cũng là gốc để tính ngưỡng burst |
 | `burst_eps` | 400 | generator | tốc độ trong khung burst |
-| `burst_period_sec` / `burst_duration_sec` | 20 / 5 | generator | mỗi 20 giây có 5 giây burst |
+| `burst_period_sec` / `burst_duration_sec` | 120 / 30 | generator | mỗi 120 giây có 30 giây burst. Chu kỳ phải **dài hơn window** (xem mục 2b) |
 | `backlog_events` | 1.000.000 | generator (mode backlog) | số event bắn dồn cho benchmark |
 | `late_arrival_rate` / `late_delay_sec` | 0.12 / [60, 1800] | generator | tỷ lệ event tới muộn và độ trễ (giây) |
 | `duplicate_rate` / `duplicate_lookback` | 0.015 / 300 | generator | tỷ lệ gửi lại và phạm vi chọn event để gửi lại |
@@ -48,6 +48,7 @@ Toàn bộ tham số streaming khai báo ở **một chỗ**: mục `streaming:`
 Chạy:
 ```bash
 uv run python generator/stream_generator.py --events 5000                               # realtime
+uv run python generator/stream_generator.py --duration-sec 390                          # realtime 6,5 phút
 uv run python generator/stream_generator.py --mode backlog --topic toeic.events.burst   # spike
 ```
 
@@ -188,6 +189,42 @@ tối ưu không làm sai hay mất dữ liệu:
 ![Flink burst optimized](images/phase7/flink-burst-optimized.png)
 *Optimized: Source + LocalWindowAggregate (p=3) → HASH → GlobalWindowAggregate theo bucket (p=3) → GLOBAL → subtask cuối (p=1).
 Chỉ 17.351 record qua mạng, subtask cuối nhận 180 record.*
+
+### Test realtime: cờ burst trên luồng liên tục
+Job optimized chạy **liên tục** trên topic thật `toeic.events` (`--startup latest-offset` để bỏ qua dữ
+liệu cũ), trong lúc generator bắn realtime 390 giây:
+
+```bash
+uv run python processing/flink/run_flink_job.py --mode optimized --startup latest-offset
+uv run python generator/stream_generator.py --duration-sec 390
+```
+
+**Vì sao đổi chu kỳ burst:** bản đầu dùng 5s burst mỗi 20s, ngắn hơn window 30s. Khi đó mỗi window luôn
+chứa 1–2 đoạn burst, tốc độ dao động ~100–160 event/giây quanh ngưỡng 120, nên cờ bật/tắt theo độ lệch
+giữa window và chu kỳ chứ không theo burst thật. Đổi thành **30s burst mỗi 120s**: generator và TUMBLE
+window cùng căn theo epoch, nên mỗi khung burst rơi trọn vào 1 window, 3 window sau hoàn toàn bình thường.
+
+Kết quả (generator: 50.323 event trong 390s; window cuối 04:32:00 chưa đóng vì không còn event đẩy watermark):
+```
+window_start  window_end  n_events n_unique n_dup events_per_sec f_correct_rate f_burst_flag
+04:25:30      04:26:00        708      695    13      23.6         0.446        false   ← generator bắt đầu 04:25:40
+04:26:00      04:26:30     10.177   10.029   148     339.2         0.510        true    ← burst
+04:26:30      04:27:00      1.054    1.041    13      35.1         0.466        false
+04:27:00      04:27:30      1.071    1.055    16      35.7         0.422        false
+04:27:30      04:28:00      1.052    1.043     9      35.1         0.500        false
+04:28:00      04:28:30     10.182   10.022   160     339.4         0.524        true    ← burst
+04:28:30      04:29:00      1.076    1.061    15      35.9         0.508        false
+04:29:00      04:29:30      1.067    1.053    14      35.6         0.473        false
+04:29:30      04:30:00      1.080    1.063    17      36.0         0.430        false
+04:30:00      04:30:30     10.231   10.074   157     341.0         0.501        true    ← burst
+04:30:30      04:31:00      1.058    1.045    13      35.3         0.407        false
+04:31:00      04:31:30      1.060    1.047    13      35.3         0.621        false
+04:31:30      04:32:00      1.076    1.066    10      35.9         0.591        false
+```
+- Cờ bật **đúng 3 window burst** (~340 event/giây, gấp ~10 lần), mọi window khác ~35 event/giây → `false`.
+- Số event khớp lý thuyết: burst 30s × 400 eps × 88% đúng giờ ≈ 10.560; bình thường 30s × 40 × 88% ≈ 1.056
+  (12% event late bị watermark loại).
+- Job chạy 7 phút, **0 exception**, không restart.
 
 ### Giới hạn của thí nghiệm
 - Chạy trên **1 máy** (1 TaskManager): mọi subtask dùng chung CPU, và phần lớn thời gian là parse JSON

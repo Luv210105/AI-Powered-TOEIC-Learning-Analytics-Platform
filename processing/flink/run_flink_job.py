@@ -6,6 +6,7 @@ truyền xuống job qua tham số dòng lệnh của `flink run`. Nhờ vậy c
 
 Chạy (từ project root):
   uv run python processing/flink/run_flink_job.py --mode optimized              # submit job (detached)
+  uv run python processing/flink/run_flink_job.py --mode optimized --startup latest-offset   # chỉ event mới
   uv run python processing/flink/run_flink_job.py --mode baseline --explain     # chỉ in execution plan
   uv run python processing/flink/run_flink_job.py --mode optimized --topic toeic.events.burst --group-id g1
 """
@@ -22,14 +23,15 @@ JOBMANAGER = "toeic-flink-jobmanager"
 JOB_PATH = "/opt/flink/jobs/flink_stream.py"
 
 
-def job_args(mode: str, topic: str, group_id: str, bounded: bool = False) -> list[str]:
+def job_args(mode: str, topic: str, group_id: str, bounded: bool = False,
+             startup: str = "earliest-offset") -> list[str]:
     """Dựng danh sách tham số cho flink_stream.py từ config.yaml."""
     args = [
         "--mode", mode,
         "--bootstrap", STREAM["flink_bootstrap"],
         "--topic", topic,
         "--group-id", group_id,
-        "--startup", "earliest-offset",
+        "--startup", startup,
         "--window-sec", str(STREAM["window_sec"]),
         "--watermark-sec", str(STREAM["watermark_delay_sec"]),
         "--burst-eps", str(STREAM["burst_factor"] * STREAM["normal_eps"]),
@@ -37,10 +39,11 @@ def job_args(mode: str, topic: str, group_id: str, bounded: bool = False) -> lis
     return args + (["--bounded"] if bounded else [])
 
 
-def submit(mode: str, topic: str, group_id: str, bounded: bool = False) -> str:
+def submit(mode: str, topic: str, group_id: str, bounded: bool = False,
+           startup: str = "earliest-offset") -> str:
     """Submit job detached vào cluster, trả về JobID do `flink run` in ra."""
     cmd = ["docker", "exec", JOBMANAGER, "flink", "run", "-d", "-py", JOB_PATH,
-           *job_args(mode, topic, group_id, bounded)]
+           *job_args(mode, topic, group_id, bounded, startup)]
     out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     job_id = next((line.split()[-1] for line in out.splitlines() if "JobID" in line), "")
     if not job_id:
@@ -60,12 +63,15 @@ def main() -> None:
     ap.add_argument("--mode", choices=["baseline", "optimized"], default="optimized")
     ap.add_argument("--topic", default=STREAM["topic"])
     ap.add_argument("--group-id", default="flink-toeic")
+    ap.add_argument("--startup", choices=["earliest-offset", "latest-offset"], default="earliest-offset",
+                    help="latest-offset: chỉ xử lý event mới (bỏ qua dữ liệu cũ trong topic)")
     ap.add_argument("--explain", action="store_true")
     args = ap.parse_args()
     if args.explain:
         print(explain(args.mode, args.topic))
     else:
-        print(f"Submitted {args.mode}: JobID {submit(args.mode, args.topic, args.group_id)}")
+        job_id = submit(args.mode, args.topic, args.group_id, startup=args.startup)
+        print(f"Submitted {args.mode}: JobID {job_id}")
 
 
 if __name__ == "__main__":
