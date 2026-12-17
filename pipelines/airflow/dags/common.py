@@ -1,69 +1,87 @@
 """
-common.py — helper dùng chung cho DAG DP1/DP2/DP3.
+common.py — helper dùng chung cho DAG DP1/DP2/DP3: Airflow gọi Spark thế nào.
 
-Config lấy TẬP TRUNG từ Airflow (không hardcode trong DAG):
+Cách tích hợp (xem sơ đồ trong docs/orchestration.md):
+  1. Task Airflow là BashOperator. Lệnh bash = `docker exec toeic-spark-master spark-submit ... <job>.py`.
+  2. Airflow gọi được `docker exec` vì container airflow có docker CLI (Dockerfile.airflow) và được
+     mount /var/run/docker.sock + thêm vào group docker (group_add trong docker-compose.yml).
+     -> Airflow nhờ Docker daemon của máy chạy lệnh BÊN TRONG container spark-master.
+  3. spark-submit (client mode) chạy driver ngay trong spark-master, xin executor từ Spark master
+     (spark://spark-master:7077); executor chạy trên spark-worker, đọc/ghi MinIO (s3a) và Postgres (JDBC).
+  4. spark-submit chờ job xong mới thoát; exit code của nó = exit code của docker exec = kết quả task
+     Airflow (0 -> success, khác 0 -> failed -> retry theo default_args).
+
+Config lấy từ Airflow, đọc LÚC TASK CHẠY bằng Jinja template (không phải lúc parse DAG):
   - Variable   `spark_master`   : spark://spark-master:7077
   - Variable   `minio_endpoint` : http://minio:9000
-  - Connection `postgres_gold`  : host/port/db/user/pass của Postgres Gold
-  - MinIO credentials: biến môi trường MINIO_ROOT_USER/PASSWORD (đặt trong service airflow)
-
   - Variable   `datahub_gms`    : http://host.docker.internal:8085 (nơi gửi kết quả data contract)
+  - Connection `postgres_gold`  : host/port/db/user/pass Postgres (password được Airflow che trong log)
+  - MinIO key: biến môi trường MINIO_ROOT_USER/PASSWORD của container airflow, để bash tự thay
+    (`"$MINIO_ROOT_USER"`) nên giá trị không nằm trong lệnh hiển thị trên Airflow UI.
 
-- spark_submit(job, args): lệnh `docker exec` vào spark-master chạy spark-submit 1 job Spark.
-- validate_python(script): chạy validate script Python NGAY trong Airflow (nối postgres:5432).
-- contract_args(prefix): tham số cho validate_bronze.py: contract DP1 đã biên dịch + GMS + run id.
+Hàm:
+  - spark_submit(job, args): lệnh bash submit 1 job Spark (processing/spark/<job>).
+  - validate_python(script): chạy validate script Python NGAY trong Airflow (nối postgres:5432).
+  - contract_args(prefix): tham số cho validate_bronze.py: contract DP1 đã biên dịch + GMS + run id.
 """
 
-import os
 import sys
 
 sys.path.insert(0, "/opt/airflow/repo/processing/spark")
 from contract_runner import encode_bundle, load_contracts  # noqa: E402
 
-from airflow.hooks.base import BaseHook
-from airflow.models import Variable
+SPARK_CONTAINER = "toeic-spark-master"            # container chạy driver (spark-submit client mode)
+SPARK_SUBMIT = "/opt/spark/bin/spark-submit"
+JOB_DIR = "/opt/spark-apps"                       # = ./processing/spark mount vào spark-master
+PACKAGES = ",".join([
+    "io.delta:delta-spark_2.12:3.2.0",            # đọc/ghi Delta Lake
+    "org.apache.hadoop:hadoop-aws:3.3.4",         # filesystem s3a:// (MinIO)
+    "org.postgresql:postgresql:42.7.4",           # JDBC ghi Gold/feature vào Postgres
+])
 
-SPARK_CONTAINER = "toeic-spark-master"
-PACKAGES = ("io.delta:delta-spark_2.12:3.2.0,"
-            "org.apache.hadoop:hadoop-aws:3.3.4,"
-            "org.postgresql:postgresql:42.7.4")
+# --conf theo nhóm. Giá trị {{ ... }} do Airflow render lúc task chạy; "$VAR" do bash thay.
+SPARK_CONF = {
+    # Ivy cache: nơi tải --packages (thư mục ghi được trong container)
+    "spark.jars.ivy": "/tmp/.ivy2",
+    # MinIO qua s3a: endpoint nội bộ, path-style URL, không SSL, key từ env
+    "spark.hadoop.fs.s3a.endpoint": "{{ var.value.minio_endpoint }}",
+    "spark.hadoop.fs.s3a.access.key": '"$MINIO_ROOT_USER"',
+    "spark.hadoop.fs.s3a.secret.key": '"$MINIO_ROOT_PASSWORD"',
+    "spark.hadoop.fs.s3a.path.style.access": "true",
+    "spark.hadoop.fs.s3a.connection.ssl.enabled": "false",
+    "spark.hadoop.fs.s3a.aws.credentials.provider":
+        "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+    # Delta Lake: bật SQL extension + catalog
+    "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
+    "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
+    # Postgres: job đọc 3 conf tự đặt này để mở JDBC (xem pg_opts trong gold_dim.py)
+    "spark.pg.url": "jdbc:postgresql://{{ conn.postgres_gold.host }}:{{ conn.postgres_gold.port }}"
+                    "/{{ conn.postgres_gold.schema }}",
+    "spark.pg.user": "{{ conn.postgres_gold.login }}",
+    "spark.pg.password": "{{ conn.postgres_gold.password }}",
+}
 
 
 def spark_submit(job: str, args: str = "") -> str:
-    """Trả về lệnh bash submit 1 job Spark vào cluster (config từ Airflow Variable/Connection)."""
-    spark_master = Variable.get("spark_master")
-    minio_endpoint = Variable.get("minio_endpoint")
-    pg = BaseHook.get_connection("postgres_gold")
-    minio_user = os.environ["MINIO_ROOT_USER"]
-    minio_pass = os.environ["MINIO_ROOT_PASSWORD"]
-    return (
-        f"docker exec {SPARK_CONTAINER} /opt/spark/bin/spark-submit "
-        f"--master {spark_master} "
-        f"--packages {PACKAGES} "
-        f"--conf spark.jars.ivy=/tmp/.ivy2 "
-        f"--conf spark.hadoop.fs.s3a.endpoint={minio_endpoint} "
-        f"--conf spark.hadoop.fs.s3a.access.key={minio_user} "
-        f"--conf spark.hadoop.fs.s3a.secret.key={minio_pass} "
-        f"--conf spark.hadoop.fs.s3a.path.style.access=true "
-        f"--conf spark.hadoop.fs.s3a.connection.ssl.enabled=false "
-        f"--conf spark.hadoop.fs.s3a.aws.credentials.provider="
-        f"org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider "
-        f"--conf spark.sql.extensions=io.delta.sql.DeltaSparkSessionExtension "
-        f"--conf spark.sql.catalog.spark_catalog=org.apache.spark.sql.delta.catalog.DeltaCatalog "
-        f"--conf spark.pg.url=jdbc:postgresql://{pg.host}:{pg.port}/{pg.schema} "
-        f"--conf spark.pg.user={pg.login} "
-        f"--conf spark.pg.password={pg.password} "
-        f"/opt/spark-apps/{job} {args}"
-    ).rstrip()
+    """Lệnh bash cho BashOperator: docker exec vào spark-master, spark-submit job `processing/spark/<job>`."""
+    parts = ["docker", "exec", SPARK_CONTAINER, SPARK_SUBMIT,
+             "--master", "{{ var.value.spark_master }}",
+             "--packages", PACKAGES]
+    for key, value in SPARK_CONF.items():
+        parts += ["--conf", f"{key}={value}"]
+    parts.append(f"{JOB_DIR}/{job}")
+    if args:
+        parts.append(args)
+    return " ".join(parts)
 
 
 def validate_python(script: str) -> str:
-    """Trả về lệnh bash chạy validate script Python trong Airflow (nối postgres:5432)."""
+    """Lệnh bash chạy validate script Python ngay trong container Airflow (nối postgres:5432)."""
     return f"python /opt/airflow/repo/processing/{script}"
 
 
 def contract_args(prefix: str) -> str:
     """Tham số cho job validate Spark: contract `<prefix>_*.yml` (base64), DataHub GMS, run id."""
     bundle = encode_bundle(load_contracts(prefix))
-    gms = Variable.get("datahub_gms", default_var="")
-    return f"--checks {bundle} --gms '{gms}' --run-id '{{{{ run_id }}}}'"
+    return (f"--checks {bundle} --gms '{{{{ var.value.get('datahub_gms', '') }}}}' "
+            f"--run-id '{{{{ run_id }}}}'")
