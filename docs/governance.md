@@ -30,7 +30,8 @@ governance/contracts/dp*.yml ──(datahub datacontract upsert)──► DataHu
         │                                                                 ▲
         └── bước validate của DP1/DP2/DP3 đọc CHÍNH file này, chạy check ──┘ kết quả PASS/FAIL + giá trị thật
 governance/datahub/pipelines.yml ──(emit_pipelines.py)──► DataHub: Pipeline (DataFlow) + Task (DataJob)
-                                                          + lineage bảng ─► task ─► bảng
+                                                          + lineage của task Python, link task ↔ job Spark
+Spark job (listener OpenLineage) ──(mỗi lần chạy)──► DataHub: lineage bảng + cột của job Spark
 postgres_gold_recipe.yml ──(datahub ingest)──► schema bảng Gold/feature
 ```
 
@@ -39,6 +40,7 @@ postgres_gold_recipe.yml ──(datahub ingest)──► schema bảng Gold/feat
 | Data contract (9 bảng) | [`governance/contracts/`](../governance/contracts/) | khai báo 1 lần, đẩy bằng `publish_governance.sh` |
 | Chạy contract + gửi kết quả | [`processing/spark/contract_runner.py`](../processing/spark/contract_runner.py) | bước validate trong Airflow, **mỗi lần DAG chạy** |
 | Pipeline ↔ bảng | [`governance/datahub/pipelines.yml`](../governance/datahub/pipelines.yml) + [`emit_pipelines.py`](../governance/datahub/emit_pipelines.py) | `publish_governance.sh` |
+| Lineage job Spark (bảng + cột) | listener `DatahubSparkListener` gắn trong [`common.py`](../pipelines/airflow/dags/common.py) ([openlineage.md](openlineage.md)) | mỗi task Spark, **mỗi lần DAG chạy** |
 | Schema bảng Postgres | [`postgres_gold_recipe.yml`](../governance/datahub/postgres_gold_recipe.yml) | `publish_governance.sh` |
 | Schema bảng Bronze (MinIO) | `publish_schema()` trong `contract_runner.py` | `validate_bronze`, mỗi lần chạy |
 
@@ -50,25 +52,30 @@ docker exec toeic-airflow airflow tasks test dp2_silver_gold validate_gold 2026-
 
 ## 3. Pipeline ↔ bảng (lineage)
 
-Mỗi DAG Airflow là 1 **DataFlow** (platform `airflow`), mỗi task là 1 **DataJob** có danh sách
-**dataset đọc vào / ghi ra** lấy đúng theo code (đường dẫn `s3a://` và bảng JDBC trong
-`processing/spark/*.py`). DataHub dựng lineage **bảng → task → bảng** từ đó, nên trên UI thấy rõ
-task nào đọc/ghi bảng nào, và task validate nào kiểm bảng nào.
+Mỗi DAG Airflow là 1 **DataFlow** (platform `airflow`), mỗi task là 1 **DataJob**. Lineage
+**bảng → task → bảng** đến từ 2 nguồn (chi tiết: [openlineage.md](openlineage.md)):
+- **Task Spark ghi bảng: tự sinh.** Listener OpenLineage của DataHub gắn vào mọi `spark-submit` báo
+  bảng (và cột) mà job thật sự đọc/ghi, mỗi lần chạy. Job Spark hiện trên DataHub với tên
+  `<dag_id>.<task_id>`, task Airflow tương ứng trỏ tới nó (property `spark_job`).
+- **Task Python và `validate_bronze`: khai báo** trong `pipelines.yml`, vì listener không thấy chúng.
 
 | Pipeline | Task | Đọc | Ghi |
 |---|---|---|---|
-| `dp1_ingest_bronze` | `ingest_bronze` | `landing/*` (7 bảng) | `bronze/raw_*` (7) |
+| `dp1_ingest_bronze` | `ingest_bronze` *(tự sinh)* | `landing/*` (7 bảng) | `bronze/raw_*` (7) |
 | | `validate_bronze` | `bronze/raw_attempt_answers`, `raw_users`, `raw_questions` | — |
-| `dp2_silver_gold` | `ingest.silver_transform` | `bronze/raw_*` | `silver/stg_*` |
-| | `ingest.gold_dim` | `stg_users/questions/mock_tests/attempt_answers` | `dim_user/question/test/date` |
-| | `ingest.gold_fact` | `stg_attempt_answers`, `stg_test_attempts`, `dim_user/question/test` | `fact_question_attempt`, `fact_mock_test_result`, `obt_…` |
+| `dp2_silver_gold` | `ingest.silver_transform` *(tự sinh)* | `bronze/raw_*` | `silver/stg_*` |
+| | `ingest.drop_gold_fk` | — (gỡ FK fact → dim trước khi ghi đè dim) | — |
+| | `ingest.gold_dim` *(tự sinh)* | `stg_users/questions/mock_tests/attempt_answers` | `dim_user/question/test/date` |
+| | `ingest.gold_fact` *(tự sinh)* | `stg_attempt_answers`, `stg_test_attempts`, `dim_user/question/test` | `fact_question_attempt`, `fact_mock_test_result`, `obt_…` |
+| | `ingest.add_gold_constraints` | — (gắn lại PK + FK) | — |
 | | `validate_gold` | 5 bảng Gold | — |
-| `dp3_feature_offline` | `feature_offline` | `stg_attempt_answers`, `stg_test_attempts` | `staging.feat_user_90d` |
+| `dp3_feature_offline` | `feature_offline` *(tự sinh)* | `stg_attempt_answers`, `stg_test_attempts`, `stg_users` | `staging.feat_user_90d` |
 | | `validate_features` | `staging.feat_user_90d`, `dim_user` | — |
 | | `publish_features` | `staging.feat_user_90d` | `public.feat_user_90d` |
 
-Bản trước khai báo lineage trực tiếp bảng → bảng trong `lineage.yml` (không có pipeline ở giữa, thiếu
-nhiều bảng). Đã bỏ: `emit_pipelines.py` xoá các cạnh cũ, lineage giờ luôn đi qua task.
+Bản đầu khai báo lineage trực tiếp bảng → bảng trong `lineage.yml` (không có pipeline ở giữa, thiếu
+nhiều bảng). Bản sau khai báo tay mọi task trong `pipelines.yml`. Bản hiện tại: task Spark tự sinh,
+chỉ task Python còn khai báo.
 
 ## 4. Data contract + validation
 
@@ -135,17 +142,17 @@ trả về 2 (script validate gặp số FAIL > 0 thì thoát exit code 1).
 *Pipeline `dp1_ingest_bronze`: 2 task, `ingest_bronze` → `validate_bronze` (7 bảng vào, 7 bảng ra).*
 
 ![DP1 lineage](images/phase10/dp1-lineage.png)
-*Lineage task `ingest_bronze`: `landing/*` → task → `bronze/raw_*` (dấu ✓ xanh: bảng đang đạt contract).*
+*Lineage job Spark `dp1_ingest_bronze.ingest_bronze` (tự sinh): `landing/*` → job → `bronze/raw_*` (dấu ✓ xanh: bảng đang đạt contract).*
 
 ![DP1 contract](images/phase10/dp1-contract.png)
 *Data contract `bronze/raw_attempt_answers`: schema + 4 check chất lượng, tất cả PASS.*
 
 ### DP2 — Bronze → Silver → Gold
 ![DP2 pipeline](images/phase10/dp2-pipeline.png)
-*Pipeline `dp2_silver_gold`: silver_transform → gold_dim → gold_fact → validate_gold.*
+*Pipeline `dp2_silver_gold`: silver_transform → drop_gold_fk → gold_dim → gold_fact → add_gold_constraints → validate_gold.*
 
 ![DP2 lineage](images/phase10/dp2-lineage.png)
-*Lineage task `ingest.gold_fact`: đọc `stg_*` + `dim_*`, ghi 2 fact + OBT; `validate_gold` đọc các bảng ra.*
+*`fact_question_attempt` do job Spark `gold_fact` ghi (tự sinh); job đọc `dim_*` (Postgres) + `stg_*` (MinIO); task `validate_gold` đọc bảng ra.*
 
 ![DP2 contract](images/phase10/dp2-contract.png)
 *Data contract `dim_user`: schema SCD2 + not null + unique `user_sk` + mỗi user 1 bản ghi current.*
@@ -166,9 +173,9 @@ Catalog 8 bảng Gold/feature trên PostgreSQL (schema từ `postgres_gold_recip
 ---
 
 ## Tóm tắt
-- **Pipeline ↔ bảng:** 3 pipeline, 9 task, lineage bảng → task → bảng cho cả 3 DP.
+- **Pipeline ↔ bảng:** 3 pipeline, 11 task, lineage bảng → task → bảng cho cả 3 DP; task Spark tự
+  sinh lineage (bảng + cột + lịch sử chạy) qua OpenLineage.
 - **Data contract:** 9 contract (schema + 35 check), trạng thái ACTIVE.
 - **Validation:** chạy trong chính pipeline từ file contract, kết quả thật gửi lên DataHub mỗi lần chạy.
-- **Giới hạn:** chưa ghi lịch sử từng lần chạy DAG (DataProcessInstance); chưa có contract cho bảng
-  Silver và `stg_*` (DP2 chỉ validate Gold); lineage pipeline khai báo trong `pipelines.yml` nên phải
-  cập nhật tay khi job đổi bảng đọc/ghi.
+- **Giới hạn:** lịch sử chạy mới có cho job Spark (task Airflow chưa có); chưa có contract cho bảng
+  Silver và `stg_*` (DP2 chỉ validate Gold); lineage task Python vẫn khai báo tay trong `pipelines.yml`.

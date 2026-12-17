@@ -74,7 +74,7 @@ flowchart LR
 | 10 | Airflow → Spark | `spark-submit` qua `docker exec` vào spark-master (DP1/DP2/DP3) |
 | 11 | Airflow → Postgres | `validate_gold.py`, `validate_features.py` chạy data contract ngay trong Airflow (`validate_bronze.py` chạy bằng Spark SQL) |
 | 12 | Postgres → DataHub | ingest schema metadata bằng `postgres_gold_recipe.yml` |
-| 13 | pipeline → DataHub | pipeline DP1/DP2/DP3 + lineage bảng → task → bảng (`pipelines.yml`, `emit_pipelines.py`); data contract (`governance/contracts/`); bước validate gửi kết quả contract mỗi lần chạy |
+| 13 | pipeline → DataHub | pipeline DP1/DP2/DP3 (`pipelines.yml`, `emit_pipelines.py`); data contract (`governance/contracts/`); bước validate gửi kết quả contract mỗi lần chạy; mỗi job Spark do Airflow gọi gửi lineage bảng + cột qua listener OpenLineage ([openlineage.md](openlineage.md)). Trên sơ đồ gộp chung vào mũi tên Airflow → DataHub, dù lineage Spark đi thẳng từ driver Spark (container spark-master) |
 
 ---
 

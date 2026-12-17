@@ -13,7 +13,7 @@ validate_features kiểm data contract trên staging; publish_features mới đ�
 public.feat_user_90d. Contract FAIL -> không publish, bảng thật giữ nguyên dữ liệu tốt lần trước.
 
 Tham số:
-  --target <bảng>  : bảng đích (mặc định feat_user_90d = public, cho chạy tay bằng submit.sh)
+  --target <bảng>  : bảng đích có schema (mặc định public.feat_user_90d, cho chạy tay bằng submit.sh)
   --inject-fault   : THÍ NGHIỆM — cố ý làm hỏng dữ liệu (f_accuracy_90d = 1.5 cho user_id % 50 = 0,
                      và nhân đôi 100 dòng) để chứng minh contract chặn được dữ liệu xấu.
 
@@ -32,7 +32,7 @@ WINDOW_DAYS = 90
 def parse_args() -> argparse.Namespace:
     """Đọc tham số dòng lệnh: bảng đích và cờ bơm lỗi."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[1])
-    p.add_argument("--target", default="feat_user_90d", help="bảng đích, vd staging.feat_user_90d")
+    p.add_argument("--target", default="public.feat_user_90d", help="bảng đích, vd staging.feat_user_90d")
     p.add_argument("--inject-fault", action="store_true", help="cố ý làm hỏng dữ liệu (thí nghiệm)")
     return p.parse_args()
 
@@ -71,6 +71,10 @@ def main() -> None:
 
     answers = spark.read.format("delta").load(f"{SILVER}/stg_attempt_answers/")
     attempts = spark.read.format("delta").load(f"{SILVER}/stg_test_attempts/")
+    # chỉ tính feature cho user có trong master data (stg_users): lượt thi của user không tồn tại
+    # sẽ vi phạm contract user_id_fk_dim_user, nên lọc ngay từ nguồn
+    known_users = spark.read.format("delta").load(f"{SILVER}/stg_users/").select("user_id")
+    attempts = attempts.join(known_users, "user_id", "left_semi")
 
     # answer kèm user_id + ngày (ans_date)
     aw = (answers.select("attempt_id", "attempt_date", "part", "is_correct")

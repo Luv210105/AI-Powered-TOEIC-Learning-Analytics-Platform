@@ -125,9 +125,10 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 | [flink_streaming.md](docs/flink_streaming.md) | Streaming: config generator, windowing + watermark + dedup, xử lý burst (baseline → optimized) + Flink UI |
 | [storage_optimization.md](docs/storage_optimization.md) | Compaction/Z-ORDER (lakehouse) + index (warehouse) |
 | [orchestration.md](docs/orchestration.md) | Airflow: 3 DAG DP1/DP2/DP3, connections/variables |
-| [governance.md](docs/governance.md) | DataHub: metadata + lineage + data contract |
+| [governance.md](docs/governance.md) | DataHub: metadata + lineage (pipeline ↔ bảng) + data contract |
 | [write_audit_publish.md](docs/write_audit_publish.md) | DP3 Write-Audit-Publish: contract chặn dữ liệu xấu trước khi publish (thí nghiệm bơm lỗi) |
-| [novel_ideas.md](docs/novel_ideas.md) | Novel ideas + proof: `uv`/multistage (image −70%) + DataHub bypass |
+| [openlineage.md](docs/openlineage.md) | Lineage tự sinh từ Spark (OpenLineage → DataHub): bảng + cột + lịch sử chạy |
+| [novel_ideas.md](docs/novel_ideas.md) | Novel ideas + proof: contract-as-code / Write-Audit-Publish + lineage tự sinh bằng OpenLineage |
 | [rubric_coverage.md](docs/rubric_coverage.md) | Rubric Coverage Map (tự chấm 11 hạng mục) |
 
 ## Run instructions
@@ -153,4 +154,4 @@ bash governance/datahub/publish_governance.sh        # schema + pipeline lineage
 ```
 
 > UI: MinIO `:9001` · Spark `:8080` · Flink `:8082` · Airflow `:8083` · DataHub `:9002`.
-> Chi tiết Docker + tối ưu image (multistage, −70%): [docs/novel_ideas.md](docs/novel_ideas.md).
+> Chi tiết Docker + tối ưu image (multistage, −70%): phụ lục của [docs/novel_ideas.md](docs/novel_ideas.md).

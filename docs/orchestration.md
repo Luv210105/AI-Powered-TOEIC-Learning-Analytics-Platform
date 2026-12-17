@@ -14,7 +14,7 @@ theo lịch `@daily`, có retry + backoff.
 | DAG | Stage ingest | Stage validate |
 |-----|--------------|----------------|
 | **dp1_ingest_bronze** | `ingest_bronze` (landing → Bronze Delta) | `validate_bronze` (data contract DP1, 12 check) |
-| **dp2_silver_gold** | TaskGroup `ingest`: `silver_transform → gold_dim → gold_fact` | `validate_gold` (data contract DP2, 16 check) |
+| **dp2_silver_gold** | TaskGroup `ingest`: `silver_transform → drop_gold_fk → gold_dim → gold_fact → add_gold_constraints` | `validate_gold` (data contract DP2, 16 check) |
 | **dp3_feature_offline** | `feature_offline` (ghi `staging.feat_user_90d`) | `validate_features` (data contract DP3 trên staging, 7 check) → `publish_features` (staging → public). Write-Audit-Publish, xem [write_audit_publish.md](write_audit_publish.md) |
 
 `default_args`: `retries=1`, `retry_delay=1 phút`, `retry_exponential_backoff=True` (backoff khi lỗi).
@@ -69,12 +69,13 @@ hằng số `PACKAGES` và từ điển `SPARK_CONF`, chia theo nhóm:
 | Nhóm | Tham số | Ý nghĩa |
 |---|---|---|
 | Cluster | `--master {{ var.value.spark_master }}` | gửi job tới Spark master `spark://spark-master:7077` |
-| Thư viện | `--packages` delta-spark, hadoop-aws, postgresql | Spark tự tải jar: đọc/ghi Delta, filesystem `s3a://`, JDBC Postgres |
+| Thư viện | `--packages` delta-spark, hadoop-aws, postgresql, acryl-spark-lineage | Spark tự tải jar: đọc/ghi Delta, filesystem `s3a://`, JDBC Postgres, listener lineage |
 | | `spark.jars.ivy=/tmp/.ivy2` | thư mục cache jar ghi được trong container |
 | MinIO | `fs.s3a.endpoint`, `access.key`, `secret.key` | MinIO giả lập S3; key lấy từ env `"$MINIO_ROOT_USER"` |
 | | `path.style.access=true`, `ssl.enabled=false` | MinIO dùng URL dạng `http://minio:9000/bucket/...`, không HTTPS |
 | Delta | `spark.sql.extensions`, `spark.sql.catalog.spark_catalog` | bật Delta Lake cho Spark SQL |
 | Postgres | `spark.pg.url/user/password` (conf tự đặt) | job đọc lại bằng `spark.conf.get("spark.pg.url")` để mở JDBC |
+| Lineage | `spark.extraListeners=datahub.spark.DatahubSparkListener`, `spark.datahub.*` | listener OpenLineage gửi lineage bảng/cột + lịch sử chạy lên DataHub ([openlineage.md](openlineage.md)) |
 
 **Config đọc lúc task chạy, không phải lúc parse DAG.** Giá trị viết bằng Jinja
 (`{{ var.value.minio_endpoint }}`, `{{ conn.postgres_gold.host }}`) nên Airflow chỉ thay khi task
@@ -150,7 +151,8 @@ Khai báo bằng biến môi trường `AIRFLOW_CONN_*` / `AIRFLOW_VAR_*` trong 
 *DP1: ingest_bronze → validate_bronze.*
 
 ![DP2 graph](images/phase9/dp2-graph.png)
-*DP2: TaskGroup ingest (silver → gold_dim → gold_fact) → validate_gold.*
+*DP2: TaskGroup ingest (silver → gold_dim → gold_fact) → validate_gold. Ảnh chụp trước khi thêm 2 task
+`drop_gold_fk` / `add_gold_constraints` (gỡ và gắn lại FK quanh bước ghi Gold, xem [openlineage.md](openlineage.md) mục 4).*
 
 ![DP3 graph](images/phase9/dp3-graph.png)
 *DP3: feature_offline → validate_features (ảnh chụp trước khi thêm `publish_features`, xem [write_audit_publish.md](write_audit_publish.md)).*

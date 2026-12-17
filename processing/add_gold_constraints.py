@@ -4,10 +4,15 @@ add_gold_constraints.py — thêm PK (dim surrogate key) + FK (fact -> dim) cho 
 Mục đích: (1) referential integrity ở tầng DB, (2) DBeaver vẽ ERD có đường quan hệ dim–fact.
 Idempotent: mỗi lệnh 1 transaction, bỏ qua nếu constraint đã tồn tại; FK chỉ thêm khi 0 orphan.
 
-Chạy: uv run python processing/add_gold_constraints.py
+--drop-fk: gỡ 6 FK fact -> dim. DAG DP2 chạy bước này TRƯỚC gold_dim, vì Spark JDBC ghi đè
+(mode overwrite) = DROP TABLE rồi tạo lại, mà PostgreSQL không cho DROP bảng dim đang bị FK tham chiếu.
+Sau gold_fact, DAG chạy lại script (không cờ) để gắn PK + FK trên dữ liệu mới.
+
+Chạy: uv run python processing/add_gold_constraints.py [--drop-fk]
 """
 
 import os
+import sys
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
@@ -43,14 +48,27 @@ def run(eng, sql: str, label: str) -> None:
         print(f"  [skip] {label}  ({str(e).splitlines()[0][:60]})")
 
 
+def drop_fks(eng) -> None:
+    """Gỡ FK fact -> dim (để DP2 ghi đè được bảng dim)."""
+    print("=== DROP FOREIGN KEY (fact -> dim) ===")
+    for fact, col, _, _ in FKS:
+        run(eng, f"ALTER TABLE IF EXISTS {fact} DROP CONSTRAINT IF EXISTS fk_{fact}_{col}",
+            f"DROP FK {fact}.{col}")
+
+
 def main() -> None:
-    """Thêm PK cho dim + FK cho fact (nếu referential integrity đạt)."""
+    """Thêm PK cho dim + FK cho fact (nếu referential integrity đạt); --drop-fk thì gỡ FK."""
     host = os.getenv("POSTGRES_HOST", "localhost")
     port = os.getenv("POSTGRES_PORT", "5433")
     eng = create_engine(
         f"postgresql+psycopg2://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
         f"@{host}:{port}/{os.environ['POSTGRES_DB']}"
     )
+
+    if "--drop-fk" in sys.argv:
+        drop_fks(eng)
+        print(">>> DONE.")
+        return
 
     print("=== PRIMARY KEY (dim surrogate key) ===")
     for tbl, col in PKS:

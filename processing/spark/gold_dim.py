@@ -18,11 +18,17 @@ from pyspark.sql.window import Window
 SILVER = "s3a://silver"
 
 
+def qualified(table: str) -> str:
+    """Tên bảng kèm schema (`dim_user` -> `public.dim_user`). Lineage tự sinh đặt tên dataset theo
+    dbtable: thiếu schema thì ra `toeic.dim_user`, lệch URN `toeic.public.dim_user` trên DataHub."""
+    return table if "." in table else f"public.{table}"
+
+
 def pg_write(df, table: str, spark) -> None:
     """Ghi 1 bảng sang PostgreSQL qua JDBC (overwrite)."""
     (df.write.format("jdbc")
        .option("url", spark.conf.get("spark.pg.url"))
-       .option("dbtable", table)
+       .option("dbtable", qualified(table))
        .option("user", spark.conf.get("spark.pg.user"))
        .option("password", spark.conf.get("spark.pg.password"))
        .option("driver", "org.postgresql.Driver")

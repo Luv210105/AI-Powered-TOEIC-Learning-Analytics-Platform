@@ -25,14 +25,20 @@ def pg_opts(spark):
     }
 
 
+def qualified(table: str) -> str:
+    """Tên bảng kèm schema (`dim_user` -> `public.dim_user`). Lineage tự sinh đặt tên dataset theo
+    dbtable: thiếu schema thì ra `toeic.dim_user`, lệch URN `toeic.public.dim_user` trên DataHub."""
+    return table if "." in table else f"public.{table}"
+
+
 def pg_read(spark, table):
     """Đọc bảng dim từ PostgreSQL."""
-    return spark.read.format("jdbc").options(dbtable=table, **pg_opts(spark)).load()
+    return spark.read.format("jdbc").options(dbtable=qualified(table), **pg_opts(spark)).load()
 
 
 def pg_write(df, table, spark):
     """Ghi đè bảng sang PostgreSQL."""
-    df.write.format("jdbc").options(dbtable=table, **pg_opts(spark)).mode("overwrite").save()
+    df.write.format("jdbc").options(dbtable=qualified(table), **pg_opts(spark)).mode("overwrite").save()
     print(f"  {table:<32}: {df.count():>10,} dòng -> PostgreSQL")
 
 

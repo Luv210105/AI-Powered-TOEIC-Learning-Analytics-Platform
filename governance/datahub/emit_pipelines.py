@@ -3,9 +3,11 @@ emit_pipelines.py — đẩy pipeline (DataFlow/DataJob) và lineage pipeline <-
 
 Đọc pipelines.yml rồi emit:
   - DataFlow  (platform airflow, cluster prod) cho mỗi DAG: dp1_ingest_bronze, dp2_silver_gold, dp3_feature_offline
-  - DataJob   cho mỗi task, kèm DataJobInputOutput: dataset đọc vào / ghi ra + task phía trước
+  - DataJob   cho mỗi task, kèm DataJobInputOutput:
+      * task Python (validate/publish): dataset đọc vào / ghi ra khai báo trong yml + task phía trước
+      * task Spark (`engine: spark`): KHÔNG có dataset (lineage bảng do Spark listener tự sinh vào job
+        Spark `<dag_id>.<task_id>`); chỉ nối task Airflow với job Spark đó (inputDatajobs + property)
   - Dataset s3 (landing/bronze/silver trên MinIO): properties (đường dẫn s3a://...) để không chỉ là stub
-  - Xóa lineage trực tiếp dataset -> dataset cũ (từ lineage.yml trước đây): lineage giờ đi qua job
 
 Chạy bằng python của tool datahub (có sẵn SDK):
   ~/.local/share/uv/tools/acryl-datahub/bin/python governance/datahub/emit_pipelines.py
@@ -31,6 +33,12 @@ def expand(refs: list, tables: list) -> list:
     for ref in refs:
         out.extend([ref.format(t=t) for t in tables] if "{t}" in ref else [ref])
     return out
+
+
+def spark_job_urn(dag_id: str, task_id: str) -> str:
+    """URN job Spark mà listener tạo cho task (giống spark_job_urn trong pipelines/airflow/dags/common.py)."""
+    name = f"{dag_id}.{task_id}"
+    return f"urn:li:dataJob:(urn:li:dataFlow:(spark,{name},default),{name})"
 
 
 def dataset_urn(ref: str) -> str:
@@ -61,28 +69,32 @@ def main() -> None:
             props = {"script": t["script"]}
             if t.get("contracts"):
                 props["data_contracts"] = t["contracts"]
+            upstream_jobs = [make_data_job_urn("airflow", p["dag_id"], u, CLUSTER)
+                             for u in t.get("upstream_tasks", [])]
+            if t.get("engine") == "spark":
+                spark_job = spark_job_urn(p["dag_id"], t["task_id"])
+                props["lineage"] = "tự sinh: DataHub Spark listener (OpenLineage)"
+                props["spark_job"] = spark_job
+                upstream_jobs.append(spark_job)
             mcps.append(MetadataChangeProposalWrapper(entityUrn=job_urn, aspect=models.DataJobInfoClass(
                 name=t["task_id"], type=models.AzkabanJobTypeClass.COMMAND,
                 description=t["description"],
                 flowUrn=flow_urn, customProperties=props,
             )))
             mcps.append(MetadataChangeProposalWrapper(entityUrn=job_urn, aspect=models.DataJobInputOutputClass(
-                inputDatasets=inputs, outputDatasets=outputs,
-                inputDatajobs=[make_data_job_urn("airflow", p["dag_id"], u, CLUSTER)
-                               for u in t.get("upstream_tasks", [])],
+                inputDatasets=inputs, outputDatasets=outputs, inputDatajobs=upstream_jobs,
             )))
         print(f"  {p['dag_id']}: {len(p['tasks'])} task")
 
-    for urn in sorted(datasets):
-        # Lineage giờ đi qua DataJob -> bỏ cạnh dataset -> dataset trực tiếp (lineage.yml cũ).
-        mcps.append(MetadataChangeProposalWrapper(entityUrn=urn, aspect=models.UpstreamLineageClass(upstreams=[])))
-        if ":s3," in urn:
-            name = urn.split(",")[1]
-            layer = name.split("/")[0]
-            mcps.append(MetadataChangeProposalWrapper(entityUrn=urn, aspect=models.DatasetPropertiesClass(
-                name=name, description=f"Bảng {layer} trên MinIO ({'Parquet' if layer == 'landing' else 'Delta'})",
-                customProperties={"path": f"s3a://{name}/", "layer": layer},
-            )))
+    s3_datasets = [dataset_urn(r) for r in expand(spec.get("s3_datasets", []), tables)]
+    datasets.update(s3_datasets)
+    for urn in sorted(s3_datasets):
+        name = urn.split(",")[1]
+        layer = name.split("/")[0]
+        mcps.append(MetadataChangeProposalWrapper(entityUrn=urn, aspect=models.DatasetPropertiesClass(
+            name=name, description=f"Bảng {layer} trên MinIO ({'Parquet' if layer == 'landing' else 'Delta'})",
+            customProperties={"path": f"s3a://{name}/", "layer": layer},
+        )))
 
     for mcp in mcps:
         emitter.emit(mcp)
