@@ -81,7 +81,8 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 │   │                             #   run_flink_job (submit theo config), burst_benchmark (đo burst)
 │   ├── warehouse_index.py        # tối ưu index Postgres
 │   ├── validate_gold.py          # validate DP2
-│   └── validate_features.py      # validate DP3
+│   ├── validate_features.py      # validate DP3 (audit trên staging)
+│   └── publish_features.py       # DP3: staging -> public sau khi contract PASS (Write-Audit-Publish)
 ├── pipelines/airflow/dags/       # 3 DAG (dp1/dp2/dp3) + common.py (helper)
 ├── governance/
 │   ├── contracts/                # data contract DP1/DP2/DP3 (định dạng DataHub)
@@ -107,8 +108,8 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 | Pipeline | Luồng | Stage | Validate |
 |----------|-------|-------|----------|
 | **DP1** | landing → Bronze (Delta) | ingest → validate | 12/12 PASS |
-| **DP2** | Bronze → Silver → Gold (dim SCD2 + fact + OBT) | ingest → validate | 11/11 PASS |
-| **DP3** | feature `feat_user_90d` (point-in-time) | ingest → validate | 9/9 PASS |
+| **DP2** | Bronze → Silver → Gold (dim SCD2 + fact + OBT) | ingest → validate | 16/16 PASS |
+| **DP3** | feature `feat_user_90d` (point-in-time) | write (staging) → audit → publish | 7/7 PASS |
 
 3 lỗi dữ liệu **offline** (skew, high cardinality, schema evolution, duplicate) và **streaming**
 (burst, late/out-of-order, duplicate) đều được cố tình tạo + xử lý có bằng chứng.
@@ -125,6 +126,7 @@ Sơ đồ deployment đầy đủ (12 luồng dữ liệu đánh số, deployabl
 | [storage_optimization.md](docs/storage_optimization.md) | Compaction/Z-ORDER (lakehouse) + index (warehouse) |
 | [orchestration.md](docs/orchestration.md) | Airflow: 3 DAG DP1/DP2/DP3, connections/variables |
 | [governance.md](docs/governance.md) | DataHub: metadata + lineage + data contract |
+| [write_audit_publish.md](docs/write_audit_publish.md) | DP3 Write-Audit-Publish: contract chặn dữ liệu xấu trước khi publish (thí nghiệm bơm lỗi) |
 | [novel_ideas.md](docs/novel_ideas.md) | Novel ideas + proof: `uv`/multistage (image −70%) + DataHub bypass |
 | [rubric_coverage.md](docs/rubric_coverage.md) | Rubric Coverage Map (tự chấm 11 hạng mục) |
 

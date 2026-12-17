@@ -37,18 +37,27 @@ def pg_engine():
     )
 
 
-def run_postgres_contracts(prefix: str) -> int:
-    """Chạy các contract `<prefix>_*.yml` trên PostgreSQL, trả về số check FAIL."""
+def run_postgres_contracts(prefix: str, schema: str = "public") -> int:
+    """Chạy các contract `<prefix>_*.yml` trên PostgreSQL, trả về số check FAIL.
+
+    schema="staging" (Write-Audit-Publish): đặt search_path = staging, public nên tên bảng trong SQL
+    của contract (vd feat_user_90d) trỏ vào bản staging, còn bảng chỉ có ở public (vd dim_user) vẫn
+    đọc từ public. Kết quả vẫn gửi vào contract của bảng thật, vì đây là bản sắp được publish.
+    """
     with pg_engine().connect() as conn:
+        if schema != "public":
+            conn.execute(text(f"SET search_path TO {schema}, public"))
+            print(f">>> AUDIT trên schema '{schema}' (search_path = {schema}, public)")
+
         def scalar(sql: str):
             """Chạy 1 câu SQL trả về 1 giá trị."""
             return conn.execute(text(sql)).scalar()
 
         def columns(table: str):
-            """Danh sách cột của bảng trong schema public."""
+            """Danh sách cột của bảng trong schema đang kiểm."""
             rows = conn.execute(text(
                 "select column_name from information_schema.columns "
-                "where table_schema = 'public' and table_name = :t"), {"t": table})
+                "where table_schema = :s and table_name = :t"), {"s": schema, "t": table})
             return [r[0] for r in rows]
 
         return run_contracts(load_contracts(prefix), scalar, columns,

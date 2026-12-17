@@ -63,8 +63,9 @@ task nào đọc/ghi bảng nào, và task validate nào kiểm bảng nào.
 | | `ingest.gold_dim` | `stg_users/questions/mock_tests/attempt_answers` | `dim_user/question/test/date` |
 | | `ingest.gold_fact` | `stg_attempt_answers`, `stg_test_attempts`, `dim_user/question/test` | `fact_question_attempt`, `fact_mock_test_result`, `obt_…` |
 | | `validate_gold` | 5 bảng Gold | — |
-| `dp3_feature_offline` | `feature_offline` | `stg_attempt_answers`, `stg_test_attempts` | `feat_user_90d` |
-| | `validate_features` | `feat_user_90d`, `dim_user` | — |
+| `dp3_feature_offline` | `feature_offline` | `stg_attempt_answers`, `stg_test_attempts` | `staging.feat_user_90d` |
+| | `validate_features` | `staging.feat_user_90d`, `dim_user` | — |
+| | `publish_features` | `staging.feat_user_90d` | `public.feat_user_90d` |
 
 Bản trước khai báo lineage trực tiếp bảng → bảng trong `lineage.yml` (không có pipeline ở giữa, thiếu
 nhiều bảng). Đã bỏ: `emit_pipelines.py` xoá các cạnh cũ, lineage giờ luôn đi qua task.
@@ -151,10 +152,10 @@ trả về 2 (script validate gặp số FAIL > 0 thì thoát exit code 1).
 
 ### DP3 — Silver → feature offline
 ![DP3 pipeline](images/phase10/dp3-pipeline.png)
-*Pipeline `dp3_feature_offline`: feature_offline → validate_features.*
+*Pipeline `dp3_feature_offline`: 3 task Write-Audit-Publish: feature_offline → validate_features → publish_features ([write_audit_publish.md](write_audit_publish.md)).*
 
 ![DP3 lineage](images/phase10/dp3-lineage.png)
-*Lineage task `feature_offline`: `stg_attempt_answers` + `stg_test_attempts` → `feat_user_90d` → `validate_features`.*
+*Lineage task `publish_features`: đọc `staging.feat_user_90d` sau khi `validate_features` PASS, ghi `public.feat_user_90d` (dấu ✓: bảng đạt contract).*
 
 ![DP3 contract](images/phase10/dp3-contract.png)
 *Data contract `feat_user_90d`: key point-in-time duy nhất, không NULL, feature trong khoảng hợp lệ.*
@@ -165,7 +166,7 @@ Catalog 8 bảng Gold/feature trên PostgreSQL (schema từ `postgres_gold_recip
 ---
 
 ## Tóm tắt
-- **Pipeline ↔ bảng:** 3 pipeline, 8 task, lineage bảng → task → bảng cho cả 3 DP.
+- **Pipeline ↔ bảng:** 3 pipeline, 9 task, lineage bảng → task → bảng cho cả 3 DP.
 - **Data contract:** 9 contract (schema + 35 check), trạng thái ACTIVE.
 - **Validation:** chạy trong chính pipeline từ file contract, kết quả thật gửi lên DataHub mỗi lần chạy.
 - **Giới hạn:** chưa ghi lịch sử từng lần chạy DAG (DataProcessInstance); chưa có contract cho bảng

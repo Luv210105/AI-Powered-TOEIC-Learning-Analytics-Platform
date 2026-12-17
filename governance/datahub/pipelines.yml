@@ -63,17 +63,23 @@ pipelines:
                  "postgres:toeic.public.obt_student_learning_performance"]
 
   - dag_id: dp3_feature_offline
-    description: "DP3: Silver -> feature offline point-in-time feat_user_90d (PostgreSQL) + validate bằng data contract"
+    description: "DP3: Silver -> feature offline point-in-time feat_user_90d (PostgreSQL), Write-Audit-Publish: ghi staging -> data contract -> publish"
     dag_file: pipelines/airflow/dags/dp3_feature_offline.py
     tasks:
       - task_id: feature_offline
-        description: Tính feature 90 ngày point-in-time cho mỗi lượt thi (event_timestamp + created_ts)
+        description: "WRITE: tính feature 90 ngày point-in-time cho mỗi lượt thi, ghi vào staging.feat_user_90d"
         script: processing/spark/feature_offline.py
         inputs: ["s3:silver/stg_attempt_answers", "s3:silver/stg_test_attempts"]
-        outputs: ["postgres:toeic.public.feat_user_90d"]
+        outputs: ["postgres:toeic.staging.feat_user_90d"]
       - task_id: validate_features
-        description: Chạy data contract governance/contracts/dp3_*.yml trên PostgreSQL, gửi kết quả lên DataHub
+        description: "AUDIT: chạy data contract governance/contracts/dp3_*.yml trên bản staging, gửi kết quả lên DataHub; FAIL thì không publish"
         script: processing/validate_features.py
         contracts: governance/contracts/dp3_*.yml
         upstream_tasks: [feature_offline]
-        inputs: ["postgres:toeic.public.feat_user_90d", "postgres:toeic.public.dim_user"]
+        inputs: ["postgres:toeic.staging.feat_user_90d", "postgres:toeic.public.dim_user"]
+      - task_id: publish_features
+        description: "PUBLISH: staging.feat_user_90d -> public.feat_user_90d trong 1 transaction, chỉ khi audit PASS"
+        script: processing/publish_features.py
+        upstream_tasks: [validate_features]
+        inputs: ["postgres:toeic.staging.feat_user_90d"]
+        outputs: ["postgres:toeic.public.feat_user_90d"]

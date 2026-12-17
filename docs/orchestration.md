@@ -15,7 +15,7 @@ theo lịch `@daily`, có retry + backoff.
 |-----|--------------|----------------|
 | **dp1_ingest_bronze** | `ingest_bronze` (landing → Bronze Delta) | `validate_bronze` (data contract DP1, 12 check) |
 | **dp2_silver_gold** | TaskGroup `ingest`: `silver_transform → gold_dim → gold_fact` | `validate_gold` (data contract DP2, 16 check) |
-| **dp3_feature_offline** | `feature_offline` (feat_user_90d point-in-time) | `validate_features` (data contract DP3, 7 check) |
+| **dp3_feature_offline** | `feature_offline` (ghi `staging.feat_user_90d`) | `validate_features` (data contract DP3 trên staging, 7 check) → `publish_features` (staging → public). Write-Audit-Publish, xem [write_audit_publish.md](write_audit_publish.md) |
 
 `default_args`: `retries=1`, `retry_delay=1 phút`, `retry_exponential_backoff=True` (backoff khi lỗi).
 
@@ -153,7 +153,7 @@ Khai báo bằng biến môi trường `AIRFLOW_CONN_*` / `AIRFLOW_VAR_*` trong 
 *DP2: TaskGroup ingest (silver → gold_dim → gold_fact) → validate_gold.*
 
 ![DP3 graph](images/phase9/dp3-graph.png)
-*DP3: feature_offline → validate_features.*
+*DP3: feature_offline → validate_features (ảnh chụp trước khi thêm `publish_features`, xem [write_audit_publish.md](write_audit_publish.md)).*
 
 ![Connections](images/phase9/airflow-connections.png)
 *Connection `postgres_gold` trong Airflow.*

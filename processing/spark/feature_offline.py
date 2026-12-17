@@ -8,18 +8,64 @@ Mỗi dòng feature có:
   - event_timestamp : mốc PIT (feature có hiệu lực tại thời điểm này)
   - created_ts      : lúc tính (dedup giữ mới nhất; khóa (user_id, event_timestamp) là duy nhất)
 
-Submit: bash processing/spark/submit.sh feature_offline.py
+Write-Audit-Publish (DAG DP3): job chỉ GHI vào bảng staging (`--target staging.feat_user_90d`);
+validate_features kiểm data contract trên staging; publish_features mới đưa staging thành bảng thật
+public.feat_user_90d. Contract FAIL -> không publish, bảng thật giữ nguyên dữ liệu tốt lần trước.
+
+Tham số:
+  --target <bảng>  : bảng đích (mặc định feat_user_90d = public, cho chạy tay bằng submit.sh)
+  --inject-fault   : THÍ NGHIỆM — cố ý làm hỏng dữ liệu (f_accuracy_90d = 1.5 cho user_id % 50 = 0,
+                     và nhân đôi 100 dòng) để chứng minh contract chặn được dữ liệu xấu.
+
+Submit: bash processing/spark/submit.sh feature_offline.py [--target staging.feat_user_90d] [--inject-fault]
 """
 
-from pyspark.sql import SparkSession
+import argparse
+
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 SILVER = "s3a://silver"
 WINDOW_DAYS = 90
 
 
+def parse_args() -> argparse.Namespace:
+    """Đọc tham số dòng lệnh: bảng đích và cờ bơm lỗi."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    p.add_argument("--target", default="feat_user_90d", help="bảng đích, vd staging.feat_user_90d")
+    p.add_argument("--inject-fault", action="store_true", help="cố ý làm hỏng dữ liệu (thí nghiệm)")
+    return p.parse_args()
+
+
+def ensure_schema(spark: SparkSession, table: str) -> None:
+    """Tạo schema của bảng đích nếu chưa có (JDBC writer không tự tạo schema)."""
+    if "." not in table:
+        return
+    schema = table.split(".", 1)[0]
+    jvm = spark.sparkContext._jvm
+    # Tạo Driver trực tiếp: jar nạp qua --packages nằm ở classloader riêng, DriverManager không thấy
+    props = jvm.java.util.Properties()
+    props.setProperty("user", spark.conf.get("spark.pg.user"))
+    props.setProperty("password", spark.conf.get("spark.pg.password"))
+    conn = jvm.org.postgresql.Driver().connect(spark.conf.get("spark.pg.url"), props)
+    try:
+        conn.createStatement().execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+    finally:
+        conn.close()
+
+
+def inject_fault(feat: DataFrame) -> DataFrame:
+    """Làm hỏng dữ liệu có chủ đích: accuracy ngoài [0, 1] và trùng khóa (user_id, event_timestamp)."""
+    bad = F.col("user_id") % 50 == 0
+    broken = feat.withColumn("f_accuracy_90d",
+                             F.when(bad, F.lit(1.5)).otherwise(F.col("f_accuracy_90d")))
+    duplicates = feat.orderBy("user_id", "event_timestamp").limit(100)
+    return broken.unionByName(duplicates)
+
+
 def main() -> None:
-    """Tính feat_user_90d point-in-time và ghi PostgreSQL."""
+    """Tính feat_user_90d point-in-time và ghi PostgreSQL (bảng đích theo --target)."""
+    args = parse_args()
     spark = SparkSession.builder.appName("feature_offline").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
 
@@ -66,16 +112,22 @@ def main() -> None:
                         F.round(F.col("f_listening_acc_90d") - F.col("f_reading_acc_90d"), 3))
             .withColumn("created_ts", F.current_timestamp()))
 
+    if args.inject_fault:
+        feat = inject_fault(feat)
+        print(">>> INJECT FAULT: f_accuracy_90d = 1.5 cho user_id % 50 = 0, nhân đôi 100 dòng.")
+
+    feat = feat.cache()
+    ensure_schema(spark, args.target)
     (feat.write.format("jdbc")
         .option("url", spark.conf.get("spark.pg.url"))
-        .option("dbtable", "feat_user_90d")
+        .option("dbtable", args.target)
         .option("user", spark.conf.get("spark.pg.user"))
         .option("password", spark.conf.get("spark.pg.password"))
         .option("driver", "org.postgresql.Driver")
         .mode("overwrite")
         .save())
 
-    print(f">>> FEATURE OFFLINE OK: feat_user_90d -> PostgreSQL ({feat.count():,} dòng, "
+    print(f">>> FEATURE OFFLINE OK: {args.target} -> PostgreSQL ({feat.count():,} dòng, "
           f"rolling {WINDOW_DAYS}d point-in-time).")
     spark.stop()
 

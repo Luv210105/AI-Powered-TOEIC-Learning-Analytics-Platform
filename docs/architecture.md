@@ -70,7 +70,7 @@ flowchart LR
 | 6 | landing → Bronze | DP1 `ingest_bronze.py`: 7 bảng → `raw_*` (Delta) |
 | 7 | Bronze → Silver | DP2 `silver_transform.py`: `raw_*` → `stg_*` (Delta) |
 | 8 | Silver → Gold (Postgres) | DP2 `gold_dim.py` → `gold_fact.py`: dim/fact/obt ghi qua JDBC (`gold_fact` đọc lại `dim_*` từ Postgres để lấy surrogate key) |
-| 9 | Silver → Feature (Postgres) | DP3 `feature_offline.py`: `feat_user_90d` (point-in-time) từ `stg_*` |
+| 9 | Silver → Feature (Postgres) | DP3 `feature_offline.py`: `feat_user_90d` (point-in-time) từ `stg_*`, ghi vào `staging` → audit contract → `publish_features.py` đưa sang `public` (Write-Audit-Publish, xem [write_audit_publish.md](write_audit_publish.md)) |
 | 10 | Airflow → Spark | `spark-submit` qua `docker exec` vào spark-master (DP1/DP2/DP3) |
 | 11 | Airflow → Postgres | `validate_gold.py`, `validate_features.py` chạy data contract ngay trong Airflow (`validate_bronze.py` chạy bằng Spark SQL) |
 | 12 | Postgres → DataHub | ingest schema metadata bằng `postgres_gold_recipe.yml` |
@@ -92,7 +92,7 @@ Source (MinIO landing + Postgres) → Bronze (raw_) → Silver (stg_) → Gold (
 |----------|-------|-------|
 | **DP1** | landing → Bronze | ingest → validate |
 | **DP2** | Bronze → Silver → Gold | ingest (silver→gold_dim→gold_fact) → validate |
-| **DP3** | feature offline `feat_user_90d` (point-in-time) | ingest → validate |
+| **DP3** | feature offline `feat_user_90d` (point-in-time) | write (staging) → audit → publish |
 
 Chi tiết: [orchestration.md](orchestration.md).
 
