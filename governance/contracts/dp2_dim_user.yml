@@ -1,0 +1,37 @@
+# DP2 — Gold dim_user (SCD2, PostgreSQL). Check chạy bởi validate_gold.py.
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:postgres,toeic.public.dim_user,PROD)
+schema:
+  type: json-schema
+  description: Có surrogate key + cột SCD2
+  json-schema:
+    type: object
+    properties:
+      user_sk: {type: integer}
+      user_id: {type: integer}
+      valid_from_ts: {type: string, format: date-time}
+      valid_to_ts: {type: string, format: date-time}
+      is_current: {type: boolean}
+    required: [user_sk, user_id, valid_from_ts, valid_to_ts, is_current]
+data_quality:
+  - type: custom_sql
+    id: not_empty
+    description: Bảng không rỗng
+    sql: SELECT COUNT(*) FROM dim_user
+    operator: {type: greater_than_or_equal_to, value: 1}
+  - type: custom_sql
+    id: user_sk_not_null
+    description: user_sk không NULL
+    sql: SELECT COUNT(*) FROM dim_user WHERE user_sk IS NULL
+    operator: {type: less_than, value: 1}
+  - type: unique
+    id: user_sk_unique
+    description: user_sk (surrogate key SCD2) duy nhất
+    column: user_sk
+  - type: custom_sql
+    id: scd2_one_current_per_user
+    description: Mỗi user_id có tối đa 1 bản ghi is_current = true
+    sql: >-
+      SELECT COUNT(*) FROM (SELECT user_id FROM dim_user WHERE is_current
+      GROUP BY user_id HAVING COUNT(*) > 1) t
+    operator: {type: less_than, value: 1}

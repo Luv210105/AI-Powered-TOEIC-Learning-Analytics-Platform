@@ -1,0 +1,27 @@
+# DP2 — Gold fact_mock_test_result (PostgreSQL). Check chạy bởi validate_gold.py.
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:postgres,toeic.public.fact_mock_test_result,PROD)
+schema:
+  type: json-schema
+  description: Có khóa, FK và điểm
+  json-schema:
+    type: object
+    properties:
+      attempt_id: {type: integer}
+      user_sk: {type: integer}
+      test_sk: {type: integer}
+      total_score: {type: integer}
+    required: [attempt_id, user_sk, test_sk, total_score]
+data_quality:
+  - type: custom_sql
+    id: user_sk_fk_dim_user
+    description: Mọi user_sk đều có trong dim_user (không mồ côi)
+    sql: >-
+      SELECT COUNT(*) FROM fact_mock_test_result f
+      LEFT JOIN dim_user u ON f.user_sk = u.user_sk WHERE u.user_sk IS NULL
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: total_score_in_range
+    description: total_score nằm trong [0, 990] (thang điểm TOEIC)
+    sql: SELECT COUNT(*) FROM fact_mock_test_result WHERE total_score < 0 OR total_score > 990
+    operator: {type: less_than, value: 1}

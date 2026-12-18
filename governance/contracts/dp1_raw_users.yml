@@ -1,0 +1,30 @@
+# DP1 — Bronze raw_users (Delta trên MinIO). Check chạy bằng Spark SQL (validate_bronze.py).
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:s3,bronze/raw_users,PROD)
+schema:
+  type: json-schema
+  description: Có user_id + metadata ingest
+  json-schema:
+    type: object
+    properties:
+      user_id: {type: integer}
+      created_ts: {type: string, format: date-time}
+      ingest_ts: {type: string, format: date-time}
+      source: {type: string}
+      batch_id: {type: string}
+    required: [user_id, created_ts, ingest_ts, source, batch_id]
+data_quality:
+  - type: custom_sql
+    id: row_count_5000
+    description: Đúng 5.000 học viên
+    sql: SELECT COUNT(*) FROM raw_users
+    operator: {type: equal_to, value: 5000}
+  - type: custom_sql
+    id: user_id_not_null
+    description: user_id không NULL
+    sql: SELECT COUNT(*) FROM raw_users WHERE user_id IS NULL
+    operator: {type: less_than, value: 1}
+  - type: unique
+    id: user_id_unique
+    description: user_id duy nhất
+    column: user_id

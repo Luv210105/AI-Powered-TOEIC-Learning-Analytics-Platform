@@ -1,0 +1,25 @@
+# DP1 — Bronze raw_questions (Delta trên MinIO). Check chạy bằng Spark SQL (validate_bronze.py).
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:s3,bronze/raw_questions,PROD)
+schema:
+  type: json-schema
+  description: Có question_id, part + metadata ingest
+  json-schema:
+    type: object
+    properties:
+      question_id: {type: integer}
+      part: {type: integer}
+      ingest_ts: {type: string, format: date-time}
+      source: {type: string}
+      batch_id: {type: string}
+    required: [question_id, part, ingest_ts, source, batch_id]
+data_quality:
+  - type: custom_sql
+    id: row_count_8000
+    description: Đúng 8.000 câu hỏi
+    sql: SELECT COUNT(*) FROM raw_questions
+    operator: {type: equal_to, value: 8000}
+  - type: unique
+    id: question_id_unique
+    description: question_id duy nhất
+    column: question_id

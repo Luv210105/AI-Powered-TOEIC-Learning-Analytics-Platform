@@ -1,0 +1,92 @@
+# pipelines.yml — nối PIPELINE Airflow với BẢNG trong DataHub.
+#
+# Mỗi DAG Airflow = 1 DataFlow (platform airflow), mỗi task = 1 DataJob. Lineage bảng có 2 nguồn:
+#   - task Spark (`engine: spark`): KHÔNG khai báo bảng ở đây. Lineage TỰ SINH lúc chạy: DataHub Spark
+#     listener (OpenLineage) đọc execution plan, gửi bảng đọc/ghi + lineage mức cột + lịch sử run vào
+#     job Spark `<dag_id>.<task_id>` (xem pipelines/airflow/dags/common.py, docs/openlineage.md).
+#     Task Airflow chỉ được nối với job Spark đó (inputDatajobs + property spark_job).
+#   - task Python (validate/publish): listener không thấy, nên khai báo inputs/outputs bằng tay.
+# Emit bằng: emit_pipelines.py (xem docs/governance.md).
+#
+# Dataset viết gọn "<platform>:<name>":  s3:bronze/raw_users  |  postgres:toeic.public.dim_user
+# Mẫu {t} được nhân ra cho 7 bảng nguồn trong `tables`. task_id giữ đúng như Airflow
+# (task trong TaskGroup có tiền tố, vd `ingest.silver_transform`).
+tables: [users, questions, vocabulary, grammar_topics, mock_tests, test_attempts, attempt_answers]
+
+# Dataset trên MinIO được gắn property (đường dẫn s3a://, layer) để có mô tả trên DataHub.
+s3_datasets: ["s3:landing/{t}", "s3:bronze/raw_{t}", "s3:silver/stg_{t}"]
+
+pipelines:
+  - dag_id: dp1_ingest_bronze
+    description: "DP1: landing (Parquet) -> Bronze (Delta) trên MinIO + validate bằng data contract"
+    dag_file: pipelines/airflow/dags/dp1_ingest_bronze.py
+    tasks:
+      - task_id: ingest_bronze
+        description: Ingest 7 bảng Parquet ở landing thành Delta raw_* (thêm ingest_ts/source/batch_id)
+        script: processing/spark/ingest_bronze.py
+        engine: spark        # lineage bảng tự sinh từ Spark listener
+      - task_id: validate_bronze
+        description: Chạy data contract governance/contracts/dp1_*.yml bằng Spark SQL, gửi kết quả lên DataHub
+        script: processing/spark/validate_bronze.py
+        engine: spark
+        contracts: governance/contracts/dp1_*.yml
+        upstream_tasks: [ingest_bronze]
+        # Job chỉ ĐỌC (không ghi bảng nào): listener 0.2.18 không gửi lineage cho job không có output,
+        # nên vẫn khai báo tay các bảng mà contract DP1 kiểm.
+        inputs: ["s3:bronze/raw_attempt_answers", "s3:bronze/raw_users", "s3:bronze/raw_questions"]
+
+  - dag_id: dp2_silver_gold
+    description: "DP2: Bronze -> Silver (stg_*) -> Gold (dim/fact/obt trên PostgreSQL) + validate bằng data contract"
+    dag_file: pipelines/airflow/dags/dp2_silver_gold.py
+    tasks:
+      - task_id: ingest.silver_transform
+        description: Làm sạch 7 bảng Bronze -> stg_* (dedup, chuẩn hóa schema evolution, ...)
+        script: processing/spark/silver_transform.py
+        engine: spark        # lineage bảng tự sinh từ Spark listener
+      - task_id: ingest.drop_gold_fk
+        description: Gỡ FK fact -> dim để gold_dim ghi đè được bảng dim (JDBC overwrite = DROP + CREATE)
+        script: processing/add_gold_constraints.py --drop-fk
+        upstream_tasks: [ingest.silver_transform]
+      - task_id: ingest.gold_dim
+        description: Dựng dimension dim_user (SCD2), dim_question, dim_test, dim_date -> PostgreSQL
+        script: processing/spark/gold_dim.py
+        engine: spark        # lineage bảng tự sinh từ Spark listener
+        upstream_tasks: [ingest.drop_gold_fk]
+      - task_id: ingest.gold_fact
+        description: Dựng fact_question_attempt, fact_mock_test_result và OBT (join surrogate key từ dim)
+        script: processing/spark/gold_fact.py
+        engine: spark        # lineage bảng tự sinh từ Spark listener
+        upstream_tasks: [ingest.gold_dim]
+      - task_id: ingest.add_gold_constraints
+        description: Gắn lại PK (dim) + FK (fact -> dim) sau khi Gold được ghi lại
+        script: processing/add_gold_constraints.py
+        upstream_tasks: [ingest.gold_fact]
+      - task_id: validate_gold
+        description: Chạy data contract governance/contracts/dp2_*.yml trên PostgreSQL, gửi kết quả lên DataHub
+        script: processing/validate_gold.py
+        contracts: governance/contracts/dp2_*.yml
+        upstream_tasks: [ingest.add_gold_constraints]
+        inputs: ["postgres:toeic.public.dim_user", "postgres:toeic.public.dim_question",
+                 "postgres:toeic.public.fact_question_attempt", "postgres:toeic.public.fact_mock_test_result",
+                 "postgres:toeic.public.obt_student_learning_performance"]
+
+  - dag_id: dp3_feature_offline
+    description: "DP3: Silver -> feature offline point-in-time feat_user_90d (PostgreSQL), Write-Audit-Publish: ghi staging -> data contract -> publish"
+    dag_file: pipelines/airflow/dags/dp3_feature_offline.py
+    tasks:
+      - task_id: feature_offline
+        description: "WRITE: tính feature 90 ngày point-in-time cho mỗi lượt thi, ghi vào staging.feat_user_90d"
+        script: processing/spark/feature_offline.py
+        engine: spark        # lineage bảng tự sinh từ Spark listener
+      - task_id: validate_features
+        description: "AUDIT: chạy data contract governance/contracts/dp3_*.yml trên bản staging, gửi kết quả lên DataHub; FAIL thì không publish"
+        script: processing/validate_features.py
+        contracts: governance/contracts/dp3_*.yml
+        upstream_tasks: [feature_offline]
+        inputs: ["postgres:toeic.staging.feat_user_90d", "postgres:toeic.public.dim_user"]
+      - task_id: publish_features
+        description: "PUBLISH: staging.feat_user_90d -> public.feat_user_90d trong 1 transaction, chỉ khi audit PASS"
+        script: processing/publish_features.py
+        upstream_tasks: [validate_features]
+        inputs: ["postgres:toeic.staging.feat_user_90d"]
+        outputs: ["postgres:toeic.public.feat_user_90d"]

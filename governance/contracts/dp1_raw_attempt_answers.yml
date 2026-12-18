@@ -1,0 +1,39 @@
+# DP1 — Bronze raw_attempt_answers (Delta trên MinIO). Check chạy bằng Spark SQL (validate_bronze.py).
+# Bronze là RAW: KHÔNG kiểm trùng attempt_id/question_id (2% duplicate cố ý, Silver mới dedup).
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:s3,bronze/raw_attempt_answers,PROD)
+schema:
+  type: json-schema
+  description: Có đủ cột nghiệp vụ chính + metadata ingest
+  json-schema:
+    type: object
+    properties:
+      answer_id: {type: integer}
+      attempt_id: {type: integer}
+      question_id: {type: integer}
+      is_correct: {type: boolean}
+      attempt_date: {type: string}
+      ingest_ts: {type: string, format: date-time}
+      source: {type: string}
+      batch_id: {type: string}
+    required: [answer_id, attempt_id, question_id, is_correct, attempt_date, ingest_ts, source, batch_id]
+data_quality:
+  - type: custom_sql
+    id: not_empty
+    description: Bảng không rỗng
+    sql: SELECT COUNT(*) FROM raw_attempt_answers
+    operator: {type: greater_than_or_equal_to, value: 1}
+  - type: custom_sql
+    id: answer_id_not_null
+    description: answer_id (khóa kỹ thuật) không NULL
+    sql: SELECT COUNT(*) FROM raw_attempt_answers WHERE answer_id IS NULL
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: attempt_id_not_null
+    description: attempt_id không NULL
+    sql: SELECT COUNT(*) FROM raw_attempt_answers WHERE attempt_id IS NULL
+    operator: {type: less_than, value: 1}
+  - type: unique
+    id: answer_id_unique
+    description: answer_id duy nhất
+    column: answer_id

@@ -1,0 +1,541 @@
+{
+ "topic": "toeic.events.burst",
+ "records": 1000000,
+ "config": {
+  "topic": "toeic.events",
+  "bootstrap_servers": "localhost:9092",
+  "flink_bootstrap": "kafka:29092",
+  "normal_eps": 40,
+  "burst_eps": 400,
+  "burst_period_sec": 20,
+  "burst_duration_sec": 5,
+  "backlog_events": 1000000,
+  "late_arrival_rate": 0.12,
+  "late_delay_sec": [
+   60,
+   1800
+  ],
+  "duplicate_rate": 0.015,
+  "duplicate_lookback": 300,
+  "window_sec": 30,
+  "watermark_delay_sec": 5,
+  "burst_factor": 3
+ },
+ "results": [
+  {
+   "mode": "baseline",
+   "median_duration_ms": 3174,
+   "median_throughput_eps": 315060,
+   "runs": [
+    {
+     "job_id": "9e890385d0cf3a8991c1608fd3a053d4",
+     "duration_ms": 3174,
+     "throughput_eps": 315060,
+     "vertices": [
+      {
+       "name": "Source: events[1] -> Calc[2]",
+       "parallelism": 2,
+       "duration_ms": 2544,
+       "read_records": 0,
+       "write_records": 1000000
+      },
+      {
+       "name": "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]",
+       "parallelism": 1,
+       "duration_ms": 3067,
+       "read_records": 1000000,
+       "write_records": 0
+      }
+     ],
+     "source_chain_write_records": 1000000,
+     "max_pending": 527210,
+     "samples": [
+      {
+       "t": 1.55,
+       "consumed": 468553,
+       "pending": 527210,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 2.07,
+       "consumed": 468553,
+       "pending": 527210,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 2.59,
+       "consumed": 774287,
+       "pending": 221460,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      }
+     ]
+    },
+    {
+     "job_id": "2bcb3afe60e2a4fe837b168c8e68fa0d",
+     "duration_ms": 3073,
+     "throughput_eps": 325415,
+     "vertices": [
+      {
+       "name": "Source: events[1] -> Calc[2]",
+       "parallelism": 2,
+       "duration_ms": 2465,
+       "read_records": 0,
+       "write_records": 1000000
+      },
+      {
+       "name": "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]",
+       "parallelism": 1,
+       "duration_ms": 2979,
+       "read_records": 1000000,
+       "write_records": 0
+      }
+     ],
+     "source_chain_write_records": 1000000,
+     "max_pending": 487825,
+     "samples": [
+      {
+       "t": 1.54,
+       "consumed": 508390,
+       "pending": 487825,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 2.06,
+       "consumed": 508390,
+       "pending": 487825,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 2.58,
+       "consumed": 823556,
+       "pending": 172918,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      }
+     ]
+    },
+    {
+     "job_id": "d765ef0c9fbdb63cf058e61673986c88",
+     "duration_ms": 4161,
+     "throughput_eps": 240327,
+     "vertices": [
+      {
+       "name": "Source: events[1] -> Calc[2]",
+       "parallelism": 2,
+       "duration_ms": 3564,
+       "read_records": 0,
+       "write_records": 1000000
+      },
+      {
+       "name": "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]",
+       "parallelism": 1,
+       "duration_ms": 4067,
+       "read_records": 1000000,
+       "write_records": 0
+      }
+     ],
+     "source_chain_write_records": 1000000,
+     "max_pending": 684136,
+     "samples": [
+      {
+       "t": 1.53,
+       "consumed": 312091,
+       "pending": 684136,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 2.06,
+       "consumed": 312091,
+       "pending": 684136,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 2.58,
+       "consumed": 512650,
+       "pending": 483561,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 3.1,
+       "consumed": 512650,
+       "pending": 483561,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 3.62,
+       "consumed": 735813,
+       "pending": 260305,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 1000.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 4.14,
+       "consumed": 735813,
+       "pending": 260305,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 4.66,
+       "consumed": 735813,
+       "pending": 260305,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 5.17,
+       "consumed": 735813,
+       "pending": 260305,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      },
+      {
+       "t": 5.69,
+       "consumed": 735813,
+       "pending": 260305,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2]": 0.0,
+        "WindowAggregate[4] -> Calc[5] -> Sink: window_stats[6]": 0.0
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "mode": "optimized",
+   "median_duration_ms": 2668,
+   "median_throughput_eps": 374813,
+   "runs": [
+    {
+     "job_id": "a865c91e26440ba91602f7ef4fd56b2b",
+     "duration_ms": 2899,
+     "throughput_eps": 344947,
+     "vertices": [
+      {
+       "name": "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]",
+       "parallelism": 3,
+       "duration_ms": 2676,
+       "read_records": 0,
+       "write_records": 19431
+      },
+      {
+       "name": "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]",
+       "parallelism": 3,
+       "duration_ms": 2795,
+       "read_records": 19431,
+       "write_records": 180
+      },
+      {
+       "name": "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]",
+       "parallelism": 1,
+       "duration_ms": 2795,
+       "read_records": 180,
+       "write_records": 0
+      }
+     ],
+     "source_chain_write_records": 19431,
+     "max_pending": 659224,
+     "samples": [
+      {
+       "t": 1.54,
+       "consumed": 335644,
+       "pending": 659224,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      },
+      {
+       "t": 2.11,
+       "consumed": 335644,
+       "pending": 659224,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      },
+      {
+       "t": 2.64,
+       "consumed": 872532,
+       "pending": 122018,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      }
+     ]
+    },
+    {
+     "job_id": "40d48ad2530d3318aca8925c5f930aa0",
+     "duration_ms": 2668,
+     "throughput_eps": 374813,
+     "vertices": [
+      {
+       "name": "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]",
+       "parallelism": 3,
+       "duration_ms": 2408,
+       "read_records": 0,
+       "write_records": 17351
+      },
+      {
+       "name": "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]",
+       "parallelism": 3,
+       "duration_ms": 2576,
+       "read_records": 17351,
+       "write_records": 180
+      },
+      {
+       "name": "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]",
+       "parallelism": 1,
+       "duration_ms": 2576,
+       "read_records": 180,
+       "write_records": 0
+      }
+     ],
+     "source_chain_write_records": 17351,
+     "max_pending": 509259,
+     "samples": [
+      {
+       "t": 1.53,
+       "consumed": 486246,
+       "pending": 509259,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      },
+      {
+       "t": 2.06,
+       "consumed": 486246,
+       "pending": 509259,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      },
+      {
+       "t": 2.59,
+       "consumed": 994937,
+       "pending": 3787,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      }
+     ]
+    },
+    {
+     "job_id": "e21e0e7f768468fffd4bed07a2755d58",
+     "duration_ms": 2553,
+     "throughput_eps": 391696,
+     "vertices": [
+      {
+       "name": "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]",
+       "parallelism": 3,
+       "duration_ms": 2304,
+       "read_records": 0,
+       "write_records": 19482
+      },
+      {
+       "name": "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]",
+       "parallelism": 3,
+       "duration_ms": 2458,
+       "read_records": 19482,
+       "write_records": 180
+      },
+      {
+       "name": "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]",
+       "parallelism": 1,
+       "duration_ms": 2458,
+       "read_records": 180,
+       "write_records": 0
+      }
+     ],
+     "source_chain_write_records": 19482,
+     "max_pending": 509299,
+     "samples": [
+      {
+       "t": 1.53,
+       "consumed": 485091,
+       "pending": 509299,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      },
+      {
+       "t": 2.06,
+       "consumed": 485091,
+       "pending": 509299,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      },
+      {
+       "t": 2.59,
+       "consumed": 1000000,
+       "pending": 0,
+       "busy_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 1000.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 1000.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 1000.0
+       },
+       "backpressured_ms": {
+        "Source: events[1] -> Calc[2] -> LocalWindowAggregate[3]": 0.0,
+        "GlobalWindowAggregate[5] -> Calc[6] -> LocalWindowAggregate[7]": 0.0,
+        "GlobalWindowAggregate[9] -> Calc[10] -> Sink: window_stats[11]": 0.0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

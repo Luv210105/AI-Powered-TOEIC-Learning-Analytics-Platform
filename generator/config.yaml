@@ -1,0 +1,80 @@
+# generator/config.yaml
+# Bảng điều khiển cho Data Generator: phần offline (Section 01) + mục `streaming:` (Kafka/Flink).
+# Mọi tham số sinh dữ liệu + tỷ lệ lỗi đều khai báo ở đây, KHÔNG hardcode trong code.
+
+# ---------------------------------------------------------------------------
+# Chung
+# ---------------------------------------------------------------------------
+random_seed: 42            # cố định để chạy lại ra kết quả y hệt (reproducible)
+output_dir: "data/offline" # nơi ghi Parquet (thư mục này đã bị .gitignore chặn)
+
+# ---------------------------------------------------------------------------
+# Quy mô dữ liệu — BẮT ĐẦU NHỎ để chạy nhanh trên laptop, tăng dần sau.
+# ---------------------------------------------------------------------------
+n_users: 5000             # số học viên
+n_questions: 8000         # ngân hàng câu hỏi
+n_vocabulary: 3000        # số từ vựng
+n_grammar_topics: 100     # số chủ đề ngữ pháp
+n_mock_tests: 30          # số bộ đề
+days_history: 180         # số ngày lịch sử (dữ liệu trải trong 180 ngày)
+
+# Hành vi làm bài (điều khiển số dòng bảng giao dịch)
+avg_attempts_per_user: 8  # trung bình mỗi học viên làm 8 lượt thi
+questions_per_attempt: 50 # mỗi lượt trả lời 50 câu (đề luyện rút gọn, không phải full 200)
+
+# ---------------------------------------------------------------------------
+# Cơ chế sinh điểm: P(đúng) = sigmoid(base_ability - difficulty + noise)
+# base_ability tăng dần theo thời gian -> tạo "tín hiệu học tập"
+# ---------------------------------------------------------------------------
+ability_start_mean: -0.3  # năng lực trung bình lúc mới bắt đầu
+ability_growth: 0.6       # mức tăng năng lực qua toàn bộ 180 ngày
+noise_std: 0.4            # độ nhiễu ngẫu nhiên mỗi câu
+
+# ---------------------------------------------------------------------------
+# 4 LỖI OFFLINE CỐ TÌNH CÀI (rubric chấm - phải đo được)
+# ---------------------------------------------------------------------------
+# 1) Skew: dồn mục tiêu 600-700 + câu Part 5 chiếm tỷ trọng lớn
+skew_target_score_band: 0.80   # ~80% học viên mục tiêu 600-700
+skew_part5_ratio: 0.35         # ~35% câu hỏi rơi vào Part 5
+
+# 2) High cardinality: các ID gần như duy nhất -> tự nhiên có, chỉ cần kiểm chứng
+
+# 3) Schema evolution: partition TRƯỚC ngày này thiếu 2 cột tag_grammar + difficulty
+schema_change_date: "2025-09-01"
+
+# 4) Duplicate: nhân đôi ~2% dòng trong attempt_answers (cùng attempt_id + question_id)
+duplicate_rate_offline: 0.02
+
+# ---------------------------------------------------------------------------
+# STREAMING — đọc bởi generator/stream_generator.py (producer) và
+# processing/flink/run_flink_job.py (truyền xuống job Flink qua tham số dòng lệnh).
+# ---------------------------------------------------------------------------
+streaming:
+  topic: "toeic.events"
+  bootstrap_servers: "localhost:9092"   # từ HOST; Flink trong compose dùng kafka:29092 (xem flink_bootstrap)
+  flink_bootstrap: "kafka:29092"
+
+  # --- Burst (mode realtime): tốc độ thường xen kẽ khung burst theo chu kỳ ---
+  normal_eps: 40              # event/giây lúc bình thường
+  burst_eps: 400              # event/giây trong khung burst (x10)
+  burst_period_sec: 120       # cứ mỗi 120 giây ...
+  burst_duration_sec: 30      # ... có 30 giây burst (mô phỏng spike 19-22h / sát ngày thi, rút ngắn để demo).
+                              # Chu kỳ PHẢI dài hơn window_sec: khung burst = đúng 1 window 30s (cùng căn theo
+                              # epoch), 3 window sau hoàn toàn bình thường -> f_burst_flag phân biệt rõ.
+
+  # --- Burst (mode backlog): spike cực đại — bắn dồn N event không nghỉ ---
+  backlog_events: 1000000     # dùng cho benchmark Flink: cùng 1 backlog cho baseline và optimized
+
+  # --- Late arrival / out-of-order ---
+  late_arrival_rate: 0.12     # ~12% event có event_timestamp sớm hơn created_ts
+  late_delay_sec: [60, 1800]  # sớm hơn 1-30 phút (mobile offline rồi sync lại)
+
+  # --- Duplicate ---
+  duplicate_rate: 0.015       # ~1.5% event bị gửi lại với cùng event_id
+  duplicate_lookback: 300     # chọn event gửi lại trong 300 event gần nhất
+
+  # --- Tham số cho job Flink (flink_stream.py) ---
+  window_sec: 30              # TUMBLE window trên event-time
+  watermark_delay_sec: 5      # watermark = event_timestamp - 5s
+  burst_factor: 3             # window bị gắn cờ burst khi eps > burst_factor x normal_eps
+  dedup_ttl_sec: 3600         # Flink nhớ event_id đã thấy 1 giờ để bỏ bản trùng (duplicate gửi lại trong vài giây)

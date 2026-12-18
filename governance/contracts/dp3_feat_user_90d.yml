@@ -1,0 +1,54 @@
+# DP3 — Offline feature feat_user_90d (PostgreSQL). Check chạy bởi validate_features.py.
+version: 1
+entity: urn:li:dataset:(urn:li:dataPlatform:postgres,toeic.public.feat_user_90d,PROD)
+schema:
+  type: json-schema
+  description: Có key point-in-time (user_id, event_timestamp), created_ts và các feature
+  json-schema:
+    type: object
+    properties:
+      user_id: {type: integer}
+      event_timestamp: {type: string, format: date-time}
+      created_ts: {type: string, format: date-time}
+      f_questions_answered_90d: {type: integer}
+      f_mock_test_count_90d: {type: integer}
+      f_accuracy_90d: {type: number}
+    required: [user_id, event_timestamp, created_ts, f_questions_answered_90d, f_mock_test_count_90d, f_accuracy_90d]
+data_quality:
+  - type: custom_sql
+    id: not_empty
+    description: Bảng không rỗng
+    sql: SELECT COUNT(*) FROM feat_user_90d
+    operator: {type: greater_than_or_equal_to, value: 1}
+  - type: custom_sql
+    id: keys_not_null
+    description: user_id, event_timestamp, created_ts không NULL
+    sql: >-
+      SELECT COUNT(*) FROM feat_user_90d
+      WHERE user_id IS NULL OR event_timestamp IS NULL OR created_ts IS NULL
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: pk_unique
+    description: (user_id, event_timestamp) duy nhất
+    sql: SELECT COUNT(*) - COUNT(DISTINCT (user_id, event_timestamp)) FROM feat_user_90d
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: accuracy_in_range
+    description: f_accuracy_90d nằm trong [0, 1]
+    sql: SELECT COUNT(*) FROM feat_user_90d WHERE f_accuracy_90d < 0 OR f_accuracy_90d > 1
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: counts_positive
+    description: f_questions_answered_90d > 0 và f_mock_test_count_90d > 0
+    sql: >-
+      SELECT COUNT(*) FROM feat_user_90d
+      WHERE f_questions_answered_90d <= 0 OR f_mock_test_count_90d <= 0
+    operator: {type: less_than, value: 1}
+  - type: custom_sql
+    id: user_id_fk_dim_user
+    description: Mọi user_id đều có trong dim_user
+    sql: >-
+      SELECT COUNT(*) FROM feat_user_90d f
+      LEFT JOIN (SELECT DISTINCT user_id FROM dim_user) u ON f.user_id = u.user_id
+      WHERE u.user_id IS NULL
+    operator: {type: less_than, value: 1}
