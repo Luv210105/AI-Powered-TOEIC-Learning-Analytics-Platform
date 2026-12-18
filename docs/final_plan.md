@@ -21,6 +21,27 @@ Nguồn rubric: `Coursework Tracking (Feedback).xlsx`
 **Nhãn đề xuất:** `label = 1` nếu `total_score` của lần thi thử kế tiếp ≥ `target_score` (bài phân loại).
 Chốt ở tuần 1 khi làm bảng label.
 
+### Harness cho chatbot hỗ trợ học tập
+Lõi agent dùng **kagent** (rubric chấm trên kagent: model config, agent nhiều replica, KEDA,
+registry, UI). Chỉ tự build các lớp mỏng bao quanh:
+
+```
+Học viên ─► NGINX gateway (auth, rate limit) ─► UI chat (kagent)
+          ─► Coordinator agent ─┬─► Agent dữ liệu ─► MCP tool kéo dữ liệu ─► Feast: feature học viên + chunk RAG
+                                └─► Agent drift ───► MCP tool drift
+   mỗi lần gọi LLM: agent ─► agent gateway ─► [PII guardrail] ─► llm-d
+   xuyên suốt: trace (Jaeger) + metric token / TTFT / PII / số lần gọi tool + eval harness chấm chất lượng
+```
+
+| Thành phần | Dùng sẵn / tự build |
+|---|---|
+| Vòng lặp agent, điều phối nhiều agent, UI chat | kagent (khai báo YAML) |
+| Persona "trợ lý ôn TOEIC" + luật trả lời (dựa vào tài liệu RAG, nói rõ khi không chắc, không làm hộ bài thi) | prompt trong YAML agent |
+| Bộ nhớ về học viên | feature store, lấy qua MCP tool (lưu lịch sử hội thoại: kiểm khi dựng kagent) |
+| MCP tool kéo dữ liệu, MCP tool drift | **tự build** (FastAPI) |
+| **PII guardrail** | **tự build**: lọc PII (email, số điện thoại, họ tên…) trong prompt trước khi tới LLM, che hoặc chặn; đếm metric `pii_caught_total` cho Grafana. Đặt trong agent gateway nếu hỗ trợ, không thì một proxy FastAPI nhỏ trước llm-d. Thư viện dự kiến: Presidio |
+| **Eval harness** | **tự build** (novel idea LLM): bộ câu hỏi mẫu kèm tool đúng / chunk đúng / ý chính phải có; chấm tỉ lệ gọi đúng tool, độ bám tài liệu; chạy trong CI và làm thước đo A/B test |
+
 ## 2. Ràng buộc và quyết định phải chốt ngay
 
 Máy hiện tại (đo 17/12): 16 CPU, 22 GB RAM, GPU RTX 4050 6 GB VRAM. **Ổ đĩa gần đầy:**
@@ -117,7 +138,9 @@ mục có thể bỏ nếu trễ (điểm thấp so với công sức).
 | 3 agent (dữ liệu, drift, điều phối) dùng 2 MCP tool, nhiều replica + KEDA + publish registry | LLM 12 | chat được với agent điều phối trên UI |
 | 2 notebook agent (feature + drift; RAG) | LLM 4 | output tương tác |
 | Warm-up cho agent ⭐ | LLM 2 | số liệu thời gian khởi động trước/sau |
+| PII guardrail trước llm-d (che/chặn PII, đếm `pii_caught_total`) | (LLM, phục vụ metric PII) | prompt có email/SĐT bị che, metric tăng trên Grafana |
 | Observability: metric API, CPU/RAM, log, trace; metric LLM (token, TTFT, PII) + agent (số lần gọi, lỗi tool) | ML 8 · LLM 8 | dashboard Grafana, Kibana, Jaeger |
+| Eval harness cho chatbot: bộ câu hỏi mẫu (soạn từ tuần 2 cùng corpus RAG), script chấm, job CI | (novel idea LLM) | báo cáo điểm: % gọi đúng tool, % câu trả lời bám tài liệu |
 | Pipeline drift trong Airflow → Pushgateway → Grafana; gọi Kubeflow train lại ⭐ | ML 2 | dashboard drift, run retrain |
 | NGINX Ingress: Grafana/Kibana/Jaeger/API/UI agent/UI registry sau gateway; basic auth + rate limit; domain + HTTPS ⭐ | ML 11 · LLM 13 | ảnh truy cập qua gateway, 401/429 |
 | CI/CD: materialize, training, DP1–3, API, KServe, 2 job, RAG, 3 agent | ML 16 · LLM 12 | ảnh từng pipeline xanh |
@@ -126,7 +149,7 @@ mục có thể bỏ nếu trễ (điểm thấp so với công sức).
 
 ### Đệm (04/01 → 07/01): hoàn thiện
 README + sơ đồ deploy mới (đánh số mũi tên, tách luồng end user / developer), thiết kế 5 class chính,
-design pattern, 2 novel ideas mỗi rubric, rà docstring, tự chấm theo 2 rubric, `terraform destroy`.
+design pattern, 2 novel ideas mỗi rubric (LLM: eval harness là idea 1), rà docstring, tự chấm theo 2 rubric, `terraform destroy`.
 
 ## 4. Mục tiêu điểm thực tế
 
@@ -181,6 +204,8 @@ Trạng thái: ⬜ chưa làm · 🟨 đang làm · ✅ xong (có bằng chứng
 | 3 | Agent (dữ liệu, drift, điều phối) + KEDA + registry | — | 12 | ⬜ |
 | 3 | Notebook agent ×2 | — | 4 | ⬜ |
 | 3 | Warm-up agent ⭐ | — | 2 | ⬜ |
+| 3 | PII guardrail (điểm tính trong Observability) | — | — | ⬜ |
+| 3 | Eval harness chatbot (điểm tính trong Novel ideas) | — | — | ⬜ |
 | 3 | Observability (+ metric LLM/agent) | 8 | 8 | ⬜ |
 | 3 | Drift pipeline → Grafana + retrain ⭐ | 2 | — | ⬜ |
 | 3 | Gateway, auth, rate limit, HTTPS ⭐ | 11 | 13 | ⬜ |
